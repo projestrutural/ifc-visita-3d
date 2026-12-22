@@ -1,0 +1,9 @@
+node_modules
+dist
+site
+public/web-ifc.wasm
+public/fragments-worker.js
+public/pessoas
+*.ifc
+*.IFC
+*.frag

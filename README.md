@@ -1,0 +1,35 @@
+# IFC Visita 3D
+
+Caminhar por dentro de modelos IFC no navegador, como num jogo. Os arquivos são lidos só no aparelho e não são enviados.
+
+Página: https://projestrutural.github.io/ifc-visita-3d/
+
+## Recursos
+- Andar com teclado e mouse ou com os controles de toque; 3ª pessoa com 14 personagens.
+- Portas de giro, de correr, de enrolar e de elevador; catracas, cancelas, balcões com tampo que levanta e shafts que só mostram o interior.
+- Elevadores, escadas, mapa com mudança de posição e menu de pavimentos.
+- Passeio guiado por vários pavimentos, com escada, elevador e momentos de Raio X.
+- Raio X, acabamentos, sol por cidade e hora.
+- Incluir e excluir modelos IFC durante a visita.
+
+## Rodar no computador
+```
+npm install
+npm run dev
+```
+
+## Organização
+- `src/lib/visit/`: a visita (cena, movimento, portas, elevadores, passeio). Não depende da página.
+- `src/VisitBar.tsx`, `src/Minimap.tsx`, `src/SunPanel.tsx`: a interface da visita.
+- `src/pagina/`: a página própria deste repositório (abrir arquivos, medir a fluidez).
+- `src/viewer.ts` e os demais arquivos de `src/`: vindos do IFC Merger Fragments.
+
+## Como unir ao IFC Merger Fragments
+Os caminhos em `src/` são os mesmos do aplicativo principal; a visita partiu do commit `56389ed` dele.
+1. Copiar `src/lib/visit/`, `src/VisitBar.tsx`, `src/Minimap.tsx` e `src/SunPanel.tsx`.
+2. Levar para `src/viewer.ts` do aplicativo os métodos `startVisit`, `growVisit`, `shrinkVisit` e `endVisit` e o que eles usam. Não substituir o arquivo inteiro: o do aplicativo continuou evoluindo.
+3. Levar de `src/styles.css` as regras `.visit*` e `.v-*`.
+4. Em `src/pagina/main.tsx` está o exemplo de uso (abrir, incluir, excluir e sair da visita).
+
+## Créditos
+Personagens: Microsoft Rocketbox, licença MIT, Copyright (c) 2020 Microsoft (ver `THIRD_PARTY.md`). https://github.com/microsoft/Microsoft-Rocketbox

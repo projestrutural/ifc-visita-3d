@@ -1,0 +1,937 @@
+// 3D view on top of That Open Fragments: draws only when something changes, lowers resolution while orbiting,
+// and keeps the IFC element ids (Fragments localId = IFC express id) for selection, filters and the merge.
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { FragmentsModels, RenderedFaces, type FragmentsModel } from "@thatopen/fragments";
+import type { Placement } from "./lib/ifc-merge";
+import { buildViewCube } from "./viewcube";
+import type { ElementMeta } from "./lib/ifc-categories";
+import type { CapsReply } from "./workers/section-caps.worker";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { outlineCorners, sketchPath, type Basis, type P3, type Sketch } from "./lib/sketch";
+import type { Visit, VisitOptions } from "./lib/visit/visit";
+import type { DoorHints } from "./lib/visit/door-hints";
+import type { Layer } from "./lib/visit/finishes";
+import { clickable, insidePoly, pickInside } from "./lib/sketch-pick";
+
+/** Section box in scene metres, IFC axes (Z up), as in IFC Merger Online. View only. */
+export interface SectionBox { min: [number, number, number]; max: [number, number, number] }
+export type Face = { axis: 0 | 1 | 2; side: "min" | "max" };
+export const FACES: Face[] = [0, 1, 2].flatMap((axis) => (["min", "max"] as const).map((side) => ({ axis: axis as 0 | 1 | 2, side })));
+const OVERLAY = 1; // camera layer drawn without the cut: grid, section box, caps
+
+export interface Picked { modelId: string; localId: number; point: THREE.Vector3; stacked?: number[] }
+export type Background = "theme" | "sky" | "grey" | "white" | "black";
+
+const BG: Record<Exclude<Background, "theme">, string> = { sky: "#cfe0f2", grey: "#8a919b", white: "#ffffff", black: "#000000" };
+
+export class Viewer {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  readonly controls: OrbitControls;
+  readonly fragments: FragmentsModels;
+  private readonly base = new Map<string, THREE.Matrix4>();
+  private grid: THREE.GridHelper;
+  private gridKey = "";
+  private sceneRadius = 50;
+  private dirty = true;
+  private moving = false;
+  private disposed = false;
+  private readonly fullRatio = Math.min(window.devicePixelRatio || 1, 2);
+  private fly: { t0: number; fromT: THREE.Vector3; toT: THREE.Vector3; fromC: THREE.Vector3; toC: THREE.Vector3 } | null = null;
+  private downAt: { x: number; y: number } | null = null;
+  private readonly fwd = new THREE.Vector3();
+  private readonly offset = new Map<string, THREE.Vector3>();
+  private origin: THREE.Vector3 | null = null;
+  private readonly ghosts = new Map<string, number[]>();
+  private readonly opacities = new Map<string, number>();
+  private readonly hiddenIds = new Map<string, Set<number>>();
+  // Section box state (port of IFC Merger Online's IfcViewer)
+  private section: SectionBox | null = null;
+  private sectionShow = true;
+  private sectionFill = true;
+  private sectionHatch = false;
+  private readonly allPlanes = FACES.map(() => new THREE.Plane());
+  private readonly activePlanes: THREE.Plane[] = [];
+  private sbGroup!: THREE.Group;
+  private sbEdges!: THREE.LineSegments;
+  private handles: THREE.Mesh[] = [];
+  private capsGroup!: THREE.Group;
+  private capMats: THREE.MeshBasicMaterial[] = [];
+  private capMeshes: THREE.Mesh[] = [];
+  private hatchTex!: THREE.CanvasTexture;
+  private capsWorker: Worker | null = null;
+  private capsSeq = 0;
+  private capsKey = "";
+  private capsDue = 0;
+  private dragFace: { face: Face; p0: THREE.Vector3; d: THREE.Vector3; start: number; t0: number } | null = null;
+  private readonly boxCache = new Map<string, Map<number, THREE.Box3>>();
+  onSectionChange?: (b: SectionBox) => void;
+  // Sketches (port of IFC Merger Online): drawn on the overlay pass, uncut, in scene metres from the shared origin.
+  private readonly sketchGroup = new THREE.Group();
+  private readonly imageTex = new Map<string, THREE.Texture>();
+  private sketchList: Sketch[] = [];
+  onCapsBusy?: (busy: boolean) => void;
+  private readonly cube: ReturnType<typeof buildViewCube>;
+  private cubeKey = "";
+  onRender?: () => void;
+  private visit: Visit | null = null;
+
+  constructor(private readonly host: HTMLElement, workerUrl: string, classicWorker = false) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(this.fullRatio);
+    host.appendChild(this.renderer.domElement);
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 5000);
+    this.camera.position.set(40, 30, 40);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    // Same navigation as IFC Merger Online: left turns, wheel-button and right button pan, wheel zooms toward the cursor.
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.25;
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+    this.controls.screenSpacePanning = true;
+    this.controls.zoomToCursor = true;
+    this.bindPointer();
+    this.cube = buildViewCube((dir) => {
+      const t = this.controls.target.clone(), d = this.camera.position.distanceTo(t);
+      const v = new THREE.Vector3(...dir);
+      if (Math.abs(v.y) > 0.99) v.z += 0.001; // keep OrbitControls away from the pole
+      this.fly = { t0: performance.now(), fromT: t.clone(), toT: t.clone(), fromC: this.camera.position.clone(), toC: t.clone().add(v.normalize().multiplyScalar(d)) };
+      this.request();
+    }, (rad, animate) => {
+      const t = this.controls.target.clone();
+      const off = this.camera.position.clone().sub(t).applyAxisAngle(new THREE.Vector3(0, 1, 0), rad);
+      if (animate) this.fly = { t0: performance.now(), fromT: t.clone(), toT: t.clone(), fromC: this.camera.position.clone(), toC: t.clone().add(off) };
+      else { this.camera.position.copy(t).add(off); this.controls.update(); this.fragments.update(); }
+      this.request();
+    }, (dAz, dPolar) => {
+      this.fly = null;
+      const t = this.controls.target, off = this.camera.position.clone().sub(t);
+      const sph = new THREE.Spherical().setFromVector3(off);
+      sph.theta += dAz; sph.phi = Math.min(Math.PI - 0.01, Math.max(0.01, sph.phi + dPolar));
+      this.camera.position.copy(t).add(new THREE.Vector3().setFromSpherical(sph)); this.controls.update();
+      this.fragments.update(); this.request();
+    }, (dx, dy) => {
+      // Screen-space pan by a fraction of the visible height at the orbit centre.
+      this.fly = null;
+      const d = this.camera.position.distanceTo(this.controls.target);
+      const hgt = 2 * d * Math.tan((this.camera.fov * Math.PI) / 360);
+      const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+      const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+      const move = right.multiplyScalar(dx * hgt).add(up.multiplyScalar(dy * hgt));
+      this.camera.position.add(move); this.controls.target.add(move); this.controls.update();
+      this.fragments.update(); this.request();
+    });
+    host.parentElement!.appendChild(this.cube.root);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 2.2));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    sun.position.set(50, 80, 30);
+    this.scene.add(sun);
+    this.grid = Viewer.makeGrid(40, 1);
+    this.scene.add(this.grid);
+    this.camera.layers.enable(OVERLAY);
+    this.buildSection();
+    this.sketchGroup.layers.set(OVERLAY);
+    this.scene.add(this.sketchGroup);
+
+    this.fragments = new FragmentsModels(workerUrl, { classicWorker });
+    this.fragments.models.list.onItemSet.add(({ value: model }) => {
+      model.useCamera(this.camera);
+      model.useClippingPlanes(this.activePlanes);
+      this.scene.add(model.object);
+      model.onViewUpdated.add(() => this.request());
+    });
+
+    // Resolution drops during a gesture and comes back when it ends (item 8); the scene is redrawn only on demand (item 4).
+    this.controls.addEventListener("start", () => { this.moving = true; this.renderer.setPixelRatio(Math.min(1, this.fullRatio)); });
+    this.controls.addEventListener("end", () => { this.moving = false; this.renderer.setPixelRatio(this.fullRatio); this.fragments.update(true); this.request(); });
+    this.controls.addEventListener("change", () => { this.fragments.update(); this.request(); });
+    new ResizeObserver(() => this.resize()).observe(host);
+    this.resize();
+    const loop = () => {
+      if (this.disposed) return;
+      requestAnimationFrame(loop);
+      if (this.visit) { this.visit.frame(); return; } // the visit draws its own scene with this renderer
+      if (this.fly) {
+        const k = Math.min((performance.now() - this.fly.t0) / 450, 1), ease = 1 - (1 - k) ** 3;
+        this.controls.target.lerpVectors(this.fly.fromT, this.fly.toT, ease);
+        this.camera.position.lerpVectors(this.fly.fromC, this.fly.toC, ease);
+        if (k >= 1) { this.fly = null; this.fragments.update(true); }
+        else this.fragments.update();
+        this.dirty = true;
+      }
+      const damping = this.controls.update();
+      // Near plane follows the distance to the orbit centre, so walking close does not slice the model.
+      const dist = this.camera.position.distanceTo(this.controls.target);
+      const near = Math.min(Math.max(dist * 0.002, 0.01), 1), far = Math.max(this.sceneRadius * 40, dist * 4);
+      if (Math.abs(near - this.camera.near) > this.camera.near * 0.05 || Math.abs(far - this.camera.far) > this.camera.far * 0.05) { this.camera.near = near; this.camera.far = far; this.camera.updateProjectionMatrix(); this.dirty = true; }
+      this.camera.updateMatrixWorld();
+      const e = this.camera.matrixWorldInverse.elements, k = e.slice(0, 11).map((x) => x.toFixed(3)).join();
+      if (k !== this.cubeKey) { this.cubeKey = k; this.cube.turn(e); }
+      if (!this.dirty && !damping && !this.moving) return;
+      this.dirty = false;
+      this.draw();
+      this.onRender?.();
+    };
+    loop();
+  }
+
+  request() { this.dirty = true; }
+
+  /** IFC scene point (Z up, from the shared origin) ↔ three world. */
+  private toWorld(p: readonly number[]) { const o = this.origin ?? new THREE.Vector3(); return new THREE.Vector3(p[0]! + o.x, p[2]! + o.y, -p[1]! + o.z); }
+  private toScene(v: THREE.Vector3): [number, number, number] { const o = this.origin ?? new THREE.Vector3(); return [v.x - o.x, -(v.z - o.z), v.y - o.y]; }
+  private inSection(v: THREE.Vector3) {
+    const b = this.section;
+    if (!b) return true;
+    const p = this.toScene(v);
+    return p.every((c, i) => c >= b.min[i]! - 1e-6 && c <= b.max[i]! + 1e-6);
+  }
+
+  private buildSection() {
+    this.sbGroup = new THREE.Group();
+    this.sbEdges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xf59e0b, depthTest: false, transparent: true }));
+    this.sbEdges.renderOrder = 998;
+    this.sbGroup.add(this.sbEdges);
+    const hMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false, transparent: true, opacity: 0.9 });
+    this.handles = FACES.map((f) => { const h = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), hMat); h.userData["face"] = f; h.renderOrder = 999; this.sbGroup.add(h); return h; });
+    this.sbGroup.visible = false;
+    this.sbGroup.traverse((o) => o.layers.set(OVERLAY));
+    this.scene.add(this.sbGroup);
+    const c = document.createElement("canvas");
+    c.width = c.height = 32;
+    const g = c.getContext("2d");
+    if (g) { g.fillStyle = "#7d858f"; g.fillRect(0, 0, 32, 32); g.strokeStyle = "#3b4149"; g.lineWidth = 3; g.beginPath(); for (const o of [-32, 0, 32]) { g.moveTo(o, 32); g.lineTo(o + 32, 0); } g.stroke(); }
+    this.hatchTex = new THREE.CanvasTexture(c);
+    this.hatchTex.wrapS = this.hatchTex.wrapT = THREE.RepeatWrapping;
+    // Caps: real flat meshes computed in a worker, each clipped by the other five planes.
+    this.renderer.localClippingEnabled = true;
+    this.capsGroup = new THREE.Group();
+    this.capMats = FACES.map((_, i) => new THREE.MeshBasicMaterial({ color: 0x7d858f, side: THREE.DoubleSide, clippingPlanes: this.allPlanes.filter((__, k) => k !== i), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    this.capMeshes = this.capMats.map((m) => { const me = new THREE.Mesh(new THREE.BufferGeometry(), m); me.frustumCulled = false; me.layers.set(OVERLAY); this.capsGroup.add(me); return me; });
+    this.capsGroup.visible = false;
+    this.scene.add(this.capsGroup);
+
+    // Dragging a handle moves that face along its axis; the camera stays still.
+    const el = this.renderer.domElement, ray = new THREE.Raycaster();
+    ray.layers.set(OVERLAY);
+    const ndc = (e: PointerEvent) => { const r = el.getBoundingClientRect(); return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); };
+    const AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0)]; // IFC X, Y, Z in three
+    const closest = (p0: THREE.Vector3, d: THREE.Vector3) => {
+      const o = ray.ray.origin, u = ray.ray.direction, w = o.clone().sub(p0), b = d.dot(u), den = 1 - b * b;
+      return den < 1e-9 ? null : (d.dot(w) - b * u.dot(w)) / den;
+    };
+    el.addEventListener("pointerdown", (e) => {
+      const b = this.section;
+      if (e.button !== 0 || !b || !this.sbGroup.visible) return;
+      ray.setFromCamera(ndc(e), this.camera);
+      const hit = ray.intersectObjects(this.handles, false)[0];
+      if (!hit) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      const face = hit.object.userData["face"] as Face, p0 = hit.object.position.clone(), d = AX[face.axis]!.clone();
+      this.dragFace = { face, p0, d, start: b[face.side][face.axis], t0: closest(p0, d) ?? 0 };
+      this.downAt = null;
+      el.setPointerCapture(e.pointerId);
+    }, { capture: true });
+    el.addEventListener("pointermove", (e) => {
+      const b = this.section;
+      if (!this.dragFace || !b) {
+        if (this.sbGroup.visible && e.buttons === 0) { ray.setFromCamera(ndc(e), this.camera); el.style.cursor = ray.intersectObjects(this.handles, false).length ? "grab" : ""; }
+        return;
+      }
+      ray.setFromCamera(ndc(e), this.camera);
+      const t = closest(this.dragFace.p0, this.dragFace.d);
+      if (t === null) return;
+      this.onSectionChange?.(moveFace(b, this.dragFace.face, this.dragFace.start + (t - this.dragFace.t0)));
+    });
+    el.addEventListener("pointerup", (e) => { if (this.dragFace) { this.dragFace = null; el.releasePointerCapture(e.pointerId); this.capsKey = ""; this.request(); } });
+  }
+
+  /** Scene point (three axes, from the shared origin) of a click, the camera's right/up, and the model hit. */
+  async sketchPoint(ev: { clientX: number; clientY: number }): Promise<{ p: P3; basis: Basis; modelId: string | null } | null> {
+    const hit = await this.pick(ev);
+    const o = this.origin ?? new THREE.Vector3();
+    let pt = hit?.point.clone() ?? null;
+    if (!pt) { // nothing under the cursor: the ground plane through the origin
+      const r = this.renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), this.camera);
+      pt = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -o.y), new THREE.Vector3());
+    }
+    if (!pt) return null;
+    const m = this.camera.matrixWorld.elements;
+    return { p: pt.sub(o).toArray() as P3, basis: { right: [m[0]!, m[1]!, m[2]!], up: [m[4]!, m[5]!, m[6]!] }, modelId: hit?.modelId ?? null };
+  }
+
+  /** The sketch whose drawn path passes within 12 px of the click (closed shapes: anywhere inside). */
+  pickSketch(ev: { clientX: number; clientY: number }, editing: boolean): string | null {
+    const r = this.renderer.domElement.getBoundingClientRect(), o = this.origin ?? new THREE.Vector3();
+    const scr = (p: P3) => { const v = new THREE.Vector3(p[0] + o.x, p[1] + o.y, p[2] + o.z).project(this.camera); return v.z > 1 ? null : [(v.x + 1) / 2 * r.width + r.left, (1 - v.y) / 2 * r.height + r.top] as const; };
+    let best: { id: string; d: number } | null = null;
+    for (const sk of this.sketchList) {
+      if (!clickable(sk, editing)) continue;
+      const pts = sketchPath(sk).map(scr);
+      if (pickInside(sk) && pts.every(Boolean) && insidePoly(pts as (readonly [number, number])[], ev.clientX, ev.clientY) && (!best || best.d > 0)) best = { id: sk.id, d: 0 };
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[i + 1] ?? a;
+        if (!a || !b) continue;
+        const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+        const t = L ? Math.max(0, Math.min(1, ((ev.clientX - a[0]) * dx + (ev.clientY - a[1]) * dy) / L)) : 0;
+        let d = Math.hypot(ev.clientX - (a[0] + t * dx), ev.clientY - (a[1] + t * dy));
+        if (sk.kind === "text" && ev.clientX >= a[0] && ev.clientX <= a[0] + 160 && ev.clientY <= a[1] && ev.clientY >= a[1] - 40) d = 0;
+        if (d < 12 && (!best || d < best.d)) best = { id: sk.id, d };
+      }
+    }
+    return best?.id ?? null;
+  }
+
+  /** Rectangle around an element as seen from here, for "Nuvem neste elemento". */
+  async outline(modelId: string, localId: number): Promise<{ a: P3; b: P3; basis: Basis } | null> {
+    const m = this.model(modelId);
+    if (!m) return null;
+    const b = await m.getMergedBox([localId]);
+    if (b.isEmpty()) return null;
+    m.object.updateMatrixWorld(true);
+    const o = this.origin ?? new THREE.Vector3();
+    const pts = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(m.object.matrixWorld).sub(o).toArray() as P3);
+    const e = this.camera.matrixWorld.elements, basis: Basis = { right: [e[0]!, e[1]!, e[2]!], up: [e[4]!, e[5]!, e[6]!] };
+    const c = outlineCorners(pts, basis);
+    return c ? { a: c[0], b: c[1], basis } : null;
+  }
+
+  /** Short flight to look at a scene point from the current direction, at a distance. */
+  lookAt(c: P3, size: number) {
+    const o = this.origin ?? new THREE.Vector3(), t = new THREE.Vector3(c[0] + o.x, c[1] + o.y, c[2] + o.z);
+    const d = this.camera.position.clone().sub(this.controls.target).normalize().multiplyScalar(size);
+    this.fly = { t0: performance.now(), fromT: this.controls.target.clone(), toT: t, fromC: this.camera.position.clone(), toC: t.clone().add(d) };
+    this.request();
+  }
+
+  /** Lines and circles as overlay lines, texts as fixed-size labels, images as pictures; rebuilt on every change. */
+  setSketches(list: Sketch[], selected: string | null) {
+    this.sketchList = list;
+    const g = this.sketchGroup;
+    g.position.copy(this.origin ?? new THREE.Vector3());
+    for (const o of [...g.children]) {
+      g.remove(o);
+      o.traverse((x) => { const mm = x as THREE.Mesh; mm.geometry?.dispose(); const mat = mm.material as THREE.Material & { map?: THREE.Texture | null }; if (!x.userData["keepMap"]) mat?.map?.dispose(); mat?.dispose?.(); });
+    }
+    const used = new Set<string>(), rw = this.renderer.domElement.clientWidth, rh = this.renderer.domElement.clientHeight;
+    for (const sk of list) {
+      if (sk.kind === "image" && sk.image) {
+        const key = sk.id + ":" + sk.image.length;
+        used.add(key);
+        let t = this.imageTex.get(key);
+        if (!t) { t = new THREE.TextureLoader().load(sk.image, () => this.request()); t.colorSpace = THREE.SRGBColorSpace; this.imageTex.set(key, t); }
+        const q = sketchPath(sk), geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute([...q[0]!, ...q[1]!, ...q[2]!, ...q[3]!], 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+        geo.setIndex([0, 1, 2, 0, 2, 3]);
+        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide, transparent: true, depthTest: false }));
+        mesh.userData["keepMap"] = true; mesh.renderOrder = 9;
+        g.add(mesh);
+      }
+      if (sk.kind === "text") {
+        const c = document.createElement("canvas"), k = c.getContext("2d")!;
+        k.font = "bold 40px sans-serif";
+        const w = Math.ceil(k.measureText(sk.text ?? "").width) + 24;
+        c.width = w; c.height = 60;
+        k.font = "bold 40px sans-serif"; k.fillStyle = sk.id === selected ? "rgba(255,255,255,0.25)" : "rgba(15,23,42,0.85)"; k.fillRect(0, 0, w, 60);
+        k.fillStyle = sk.color; k.textBaseline = "middle"; k.fillText(sk.text ?? "", 12, 31);
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, sizeAttenuation: false }));
+        sp.center.set(0, 0); sp.scale.set(0.05 * (w / 60), 0.05, 1); sp.renderOrder = 10;
+        sp.position.fromArray(sk.points[0]!);
+        g.add(sp);
+      } else {
+        const pts = sketchPath(sk), sel = sk.id === selected;
+        const line = new Line2(new LineGeometry().setPositions(pts.flat()), new LineMaterial({ color: sel ? "#ffffff" : sk.color, linewidth: (sk.kind === "cloud" ? 3.5 : sk.kind === "rect" || sk.kind === "arrow" ? 2.5 : 2) + (sel ? 2.5 : 0), depthTest: false, transparent: true }));
+        if (sk.kind === "image") (line.material as LineMaterial).linewidth = sel ? 4 : 1;
+        (line.material as LineMaterial).resolution.set(rw, rh);
+        line.computeLineDistances(); line.renderOrder = 10;
+        g.add(line);
+        if ((sk.kind === "cloud" || sk.kind === "rect") && sk.comment?.trim()) {
+          const ctr = new THREE.Vector3(); for (const p of pts) ctr.add(new THREE.Vector3(...p)); ctr.divideScalar(pts.length || 1);
+          let rr = 0; for (const p of pts) rr += ctr.distanceTo(new THREE.Vector3(...p)); rr /= pts.length || 1;
+          const c = document.createElement("canvas"), k = c.getContext("2d")!, W = 512, F = 44;
+          k.font = `bold ${F}px sans-serif`;
+          const words = sk.comment.trim().split(/\s+/), lines: string[] = [];
+          for (const w of words) { const l = lines.length ? lines[lines.length - 1] + " " + w : w; if (lines.length && k.measureText(l).width <= W - 24) lines[lines.length - 1] = l; else lines.push(w); }
+          if (lines.length > 3) { lines.length = 3; lines[2] += "…"; }
+          c.width = W; c.height = lines.length * (F + 8) + 16;
+          k.font = `bold ${F}px sans-serif`; k.fillStyle = "rgba(15,23,42,0.7)"; k.fillRect(0, 0, W, c.height);
+          k.fillStyle = sk.color; k.textAlign = "center"; k.textBaseline = "middle";
+          lines.forEach((l, i) => k.fillText(l, W / 2, 8 + (F + 8) * (i + 0.5), W - 24));
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+          const w = Math.max(rr * 1.1, 0.05); sp.scale.set(w, (w * c.height) / W, 1); sp.renderOrder = 11; sp.position.copy(ctr);
+          g.add(sp);
+        }
+      }
+    }
+    for (const [k, t] of this.imageTex) if (!used.has(k)) { t.dispose(); this.imageTex.delete(k); }
+    g.traverse((x) => x.layers.set(OVERLAY));
+    this.request();
+  }
+
+  /** Section box: null removes the cut. */
+  setSection(b: SectionBox | null, show = this.sectionShow, fill = this.sectionFill, hatch = this.sectionHatch) {
+    this.section = b; this.sectionShow = show; this.sectionFill = fill; this.sectionHatch = hatch;
+    this.activePlanes.length = 0;
+    if (b) {
+      const o = this.origin ?? new THREE.Vector3(), pl = this.allPlanes;
+      // n·p + c ≥ 0 is kept. IFC X → three X, IFC Y → three −Z, IFC Z → three Y.
+      pl[0]!.set(new THREE.Vector3(1, 0, 0), -(b.min[0] + o.x)); pl[1]!.set(new THREE.Vector3(-1, 0, 0), b.max[0] + o.x);
+      pl[2]!.set(new THREE.Vector3(0, 0, -1), o.z - b.min[1]); pl[3]!.set(new THREE.Vector3(0, 0, 1), b.max[1] - o.z);
+      pl[4]!.set(new THREE.Vector3(0, 1, 0), -(b.min[2] + o.y)); pl[5]!.set(new THREE.Vector3(0, -1, 0), b.max[2] + o.y);
+      this.activePlanes.push(...pl);
+      const sz = [0, 1, 2].map((i) => b.max[i]! - b.min[i]!);
+      this.sbEdges.position.copy(this.toWorld([0, 1, 2].map((i) => (b.max[i]! + b.min[i]!) / 2)));
+      this.sbEdges.scale.set(sz[0]!, sz[2]!, sz[1]!);
+    }
+    for (const [, m] of this.fragments.models.list) m.useClippingPlanes(this.activePlanes);
+    this.fragments.update(true);
+    this.request();
+  }
+
+  /** Box around what is visible, 2% clearance (at least 5 cm), scene metres. */
+  sectionFit(): SectionBox | null {
+    const box = new THREE.Box3();
+    for (const [, m] of this.fragments.models.list) if (m.object.visible) { m.object.updateMatrixWorld(true); box.union(m.box); }
+    if (box.isEmpty()) return null;
+    const a = this.toScene(box.min), c = this.toScene(box.max);
+    const min = [0, 1, 2].map((i) => Math.min(a[i]!, c[i]!)), max = [0, 1, 2].map((i) => Math.max(a[i]!, c[i]!));
+    const pad = (i: number) => Math.max((max[i]! - min[i]!) * 0.02, 0.05);
+    return { min: [0, 1, 2].map((i) => min[i]! - pad(i)) as SectionBox["min"], max: [0, 1, 2].map((i) => max[i]! + pad(i)) as SectionBox["max"] };
+  }
+
+  /** Height (scene Z) of some elements, for "cut at the selected storey". */
+  async zRange(id: string, ids: number[]): Promise<[number, number] | null> {
+    const m = this.model(id);
+    if (!m || !ids.length) return null;
+    const b = await m.getMergedBox(ids);
+    m.object.updateMatrixWorld(true);
+    b.applyMatrix4(m.object.matrixWorld);
+    return [b.min.y - (this.origin?.y ?? 0), b.max.y - (this.origin?.y ?? 0)];
+  }
+
+  private draw() {
+    const b = this.section;
+    if (b) {
+      // Same size on screen wherever the camera is: radius grows with each handle's own distance (about 9 px).
+      const k = (2 * Math.tan((this.camera.fov * Math.PI) / 360) * 9) / Math.max(this.renderer.domElement.clientHeight, 1);
+      this.handles.forEach((h) => {
+        const f = h.userData["face"] as Face, p = [0, 1, 2].map((i) => (b.max[i]! + b.min[i]!) / 2);
+        p[f.axis] = b[f.side][f.axis];
+        h.position.copy(this.toWorld(p)); h.scale.setScalar(Math.max(this.camera.position.distanceTo(h.position) * k, 0.005));
+      });
+    }
+    this.sbGroup.visible = !!b && this.sectionShow;
+    // Pass 1: models, cut by the box. Pass 2: grid, box and caps, uncut, sharing depth.
+    this.renderer.autoClear = true;
+    this.renderer.clippingPlanes = this.activePlanes;
+    this.camera.layers.set(0);
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.autoClear = false;
+    this.renderer.clippingPlanes = [];
+    if (b && this.sectionFill) {
+      for (const m of this.capMats) if ((m.map !== null) !== this.sectionHatch) { m.map = this.sectionHatch ? this.hatchTex : null; m.color.set(this.sectionHatch ? 0xffffff : 0x7d858f); m.needsUpdate = true; }
+      const key = JSON.stringify(b);
+      if (this.dragFace) { this.capsGroup.visible = false; this.capsKey = ""; this.capsDue = 0; }
+      else if (key !== this.capsKey) { this.capsKey = key; this.capsDue = performance.now() + 150; }
+      if (this.capsDue && performance.now() >= this.capsDue) { this.capsDue = 0; void this.runCaps(); }
+      if (this.capsDue) this.dirty = true;
+    } else if (this.capsGroup.visible || this.capsKey) { this.capsGroup.visible = false; this.capsKey = ""; this.capsDue = 0; this.capsSeq++; this.onCapsBusy?.(false); }
+    // The background is drawn once: a gradient background would otherwise cover the first pass.
+    const bg = this.scene.background;
+    this.scene.background = null;
+    this.camera.layers.set(OVERLAY);
+    this.renderer.render(this.scene, this.camera);
+    this.scene.background = bg;
+    this.camera.layers.enable(0);
+  }
+
+  /** Flat caps where the box cuts solids: triangles of the items that cross each plane, sliced in a worker. */
+  private async runCaps() {
+    const b = this.section;
+    if (!b) return;
+    const id = ++this.capsSeq;
+    this.onCapsBusy?.(true);
+    const region = new THREE.Box3().setFromPoints([this.toWorld(b.min), this.toWorld(b.max)]).expandByScalar(1e-3);
+    const shells: Float32Array[] = [];
+    const perPlane: number[][] = this.allPlanes.map(() => []);
+    for (const [mid, m] of this.fragments.models.list) {
+      if (!m.object.visible || (this.opacities.get(mid) ?? 1) < 0.99) continue;
+      let boxes = this.boxCache.get(mid);
+      if (!boxes) {
+        const ids = await m.getItemsIdsWithGeometry(), bx = await m.getBoxes(ids);
+        boxes = new Map(ids.map((x, i) => [x, bx[i]!]));
+        this.boxCache.set(mid, boxes);
+      }
+      m.object.updateMatrixWorld(true);
+      const mw = m.object.matrixWorld, hidden = this.hiddenIds.get(mid), ghost = new Set(this.ghosts.get(mid) ?? []);
+      const want = new Map<number, number[]>(); // item → planes it crosses
+      const wb = new THREE.Box3();
+      for (const [lid, fb] of boxes) {
+        if (hidden?.has(lid) || ghost.has(lid)) continue;
+        wb.copy(fb).applyMatrix4(mw);
+        if (!wb.intersectsBox(region)) continue;
+        const pls = this.allPlanes.map((pl, i) => (pl.intersectsBox(wb) ? i : -1)).filter((i) => i >= 0);
+        if (pls.length) want.set(lid, pls);
+      }
+      if (!want.size) continue;
+      const geos = await m.getItemsGeometry([...want.keys()]);
+      if (id !== this.capsSeq) return;
+      const v = new THREE.Vector3(), t = new THREE.Matrix4();
+      for (const meshes of geos) {
+        const lid = meshes[0]?.localId;
+        if (lid === undefined) continue;
+        const tris: number[] = [];
+        for (const md of meshes) {
+          if (!md.positions || !md.indices) continue;
+          t.copy(mw).multiply(md.transform);
+          for (let k = 0; k < md.indices.length; k++) { const i = md.indices[k]! * 3; v.set(md.positions[i]!, md.positions[i + 1]!, md.positions[i + 2]!).applyMatrix4(t); tris.push(v.x, v.y, v.z); }
+        }
+        if (!tris.length) continue;
+        const k = shells.push(new Float32Array(tris)) - 1;
+        for (const pi of want.get(lid) ?? []) perPlane[pi]!.push(k);
+      }
+    }
+    if (id !== this.capsSeq) return;
+    if (!this.capsWorker) {
+      this.capsWorker = new Worker(new URL("./workers/section-caps.worker.ts", import.meta.url), { type: "module" });
+      this.capsWorker.onmessage = (e: MessageEvent<CapsReply>) => {
+        if (e.data.id !== this.capsSeq) return;
+        this.onCapsBusy?.(false);
+        e.data.caps.forEach((c, i) => {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3));
+          g.setAttribute("uv", new THREE.BufferAttribute(c.uvs, 2));
+          this.capMeshes[i]!.geometry.dispose(); this.capMeshes[i]!.geometry = g;
+        });
+        this.capsGroup.visible = true;
+        this.request();
+      };
+    }
+    const planes = this.allPlanes.map((pl, i) => ({ plane: { n: [pl.normal.x, pl.normal.y, pl.normal.z] as [number, number, number], c: pl.constant }, shells: perPlane[i]! }));
+    this.capsWorker.postMessage({ id, planes, shells }, shells.map((x) => x.buffer));
+  }
+
+  /** True when the pointer went up close to where it went down: a click, not the end of an orbit or pan. */
+  isClick(ev: { clientX: number; clientY: number }) {
+    const d = this.downAt;
+    return !d || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 5;
+  }
+
+  private bindPointer() {
+    const el = this.renderer.domElement;
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); });
+    el.addEventListener("pointerdown", (e) => { this.downAt = { x: e.clientX, y: e.clientY }; });
+    // Near the orbit centre the wheel keeps going forward, moving the centre along, so you can walk into rooms.
+    // Orbit and zoom pivot at the depth of what is under the cursor (inside the section box), kept on the view axis
+    // so the picture does not jump: turning and zooming then follow the part of the model being looked at.
+    let lastPivot = 0;
+    const pivot = async (e: { clientX: number; clientY: number }) => {
+      const now = performance.now();
+      if (now - lastPivot < 250 || this.fly) return;
+      lastPivot = now;
+      const hit = await this.pick(e);
+      if (!hit) return;
+      const dir = this.camera.getWorldDirection(new THREE.Vector3());
+      const depth = hit.point.clone().sub(this.camera.position).dot(dir);
+      if (depth <= 0.05) return;
+      this.controls.target.copy(this.camera.position).addScaledVector(dir, depth);
+      this.request();
+    };
+    el.addEventListener("pointerdown", (e) => { if (e.button === 0 && e.pointerType !== "touch" && !this.dragFace) void pivot(e); });
+    el.addEventListener("wheel", (e) => { void pivot(e); }, { passive: true });
+    el.addEventListener("wheel", (e) => {
+      if (e.deltaY >= 0) return;
+      this.fly = null;
+      const limit = Math.max(1, this.camera.far / 10000);
+      if (this.camera.position.distanceTo(this.controls.target) > limit) return;
+      this.camera.getWorldDirection(this.fwd);
+      const step = this.fwd.clone().multiplyScalar(limit * 0.6);
+      this.camera.position.add(step); this.controls.target.add(step);
+      this.fragments.update(); this.request();
+    }, { passive: true });
+    // Double click: the point clicked becomes the orbit centre and the camera flies toward it.
+    el.addEventListener("dblclick", (e) => { void this.flyTo(e.clientX, e.clientY); });
+
+    // Touch: gentler speeds than a mouse, a quick double tap flies like a double click,
+    // a pinch re-centres on what is between the fingers and keeps advancing when the normal zoom stalls.
+    const touches = new Map<number, { x: number; y: number }>();
+    let pinchD = 0, lastTap = { t: 0, x: 0, y: 0 };
+    const spread = () => { const [a, b] = [...touches.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+    el.addEventListener("pointerdown", (e) => {
+      const touch = e.pointerType === "touch";
+      this.controls.rotateSpeed = touch ? 0.25 : 1;
+      this.controls.panSpeed = touch ? 0.4 : 1;
+      this.controls.zoomSpeed = touch ? 0.6 : 1;
+      if (!touch) return;
+      if (e.isPrimary) { touches.clear(); this.fly = null; }
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2) {
+        pinchD = spread();
+        const [a, b] = [...touches.values()];
+        void this.pick({ clientX: (a!.x + b!.x) / 2, clientY: (a!.y + b!.y) / 2 }).then((hit) => { if (hit) { this.controls.target.copy(hit.point); this.request(); } });
+      } else if (touches.size === 1) {
+        const now = performance.now();
+        if (now - lastTap.t < 300 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 25) { void this.flyTo(e.clientX, e.clientY); lastTap.t = 0; }
+        else lastTap = { t: now, x: e.clientX, y: e.clientY };
+      }
+    }, { capture: true });
+    el.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return;
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size !== 2) return;
+      const d = spread(), grow = d - pinchD;
+      pinchD = d;
+      if (grow <= 0) return;
+      const limit = Math.max(1, this.camera.far / 10000);
+      if (this.camera.position.distanceTo(this.controls.target) > limit) return;
+      this.camera.getWorldDirection(this.fwd);
+      const step = this.fwd.clone().multiplyScalar((limit * grow) / 40);
+      this.camera.position.add(step); this.controls.target.add(step);
+      this.request();
+    });
+    const up = (e: PointerEvent) => { touches.delete(e.pointerId); if (touches.size === 2) pinchD = spread(); };
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+  /** Flies the camera so the model point under (x, y) becomes the orbit centre. */
+  async flyTo(x: number, y: number) {
+    const hit = await this.pick({ clientX: x, clientY: y });
+    if (!hit) return;
+    const off = this.camera.position.clone().sub(this.controls.target);
+    const d = Math.max(this.camera.position.distanceTo(hit.point) * 0.25, 2);
+    this.fly = { t0: performance.now(), fromT: this.controls.target.clone(), toT: hit.point.clone(), fromC: this.camera.position.clone(), toC: hit.point.clone().add(off.setLength(d)) };
+    this.request();
+  }
+
+  private resize() {
+    if (this.visit) return; // sized by the visit; done again on the way out
+    const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = "100%";
+    this.renderer.domElement.style.height = "100%";
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.sketchGroup.children.forEach((o) => { const mt = (o as Line2).material; if (mt instanceof LineMaterial) mt.resolution.set(w, h); });
+    this.request();
+  }
+
+  setLook(bg: Background, dark: boolean, showGrid: boolean) {
+    this.scene.background = new THREE.Color(bg === "theme" ? (dark ? "#0e131a" : "#eef1f4") : BG[bg]);
+    this.grid.visible = showGrid;
+    this.request();
+  }
+
+  model(id: string): FragmentsModel | undefined { return this.fragments.models.list.get(id); }
+
+  async load(id: string, frag: Uint8Array, placement: Placement): Promise<FragmentsModel> {
+    const model = await this.fragments.load(frag, { modelId: id, camera: this.camera });
+    model.object.updateMatrix();
+    this.base.set(id, model.object.matrix.clone());
+    // The .frag stores its geometry shifted by its own offset; the first model's offset becomes the scene origin.
+    const c = (await model.getCoordinates()).slice(0, 3);
+    this.offset.set(id, new THREE.Vector3(c[0] ?? 0, c[1] ?? 0, c[2] ?? 0));
+    if (!this.origin) this.origin = this.offset.get(id)!.clone();
+    this.place(id, placement);
+    this.placeGrid();
+    await this.fragments.update(true);
+    this.request();
+    return model;
+  }
+
+  async remove(id: string) {
+    const m = this.model(id);
+    if (m) this.scene.remove(m.object);
+    this.base.delete(id);
+    this.offset.delete(id);
+    this.boxCache.delete(id);
+    this.hiddenIds.delete(id);
+    await this.fragments.disposeModel(id);
+    this.placeGrid();
+    this.request();
+  }
+
+  /** IFC placement (metres, Z up, angle CCW around Z about cx, cy) applied on top of the model's own coordination. */
+  place(id: string, p: Placement) {
+    const m = this.model(id), off = this.offset.get(id);
+    if (!m || !off || !this.origin) return;
+    // IFC (x, y, z) is three (x, z, -y): a CCW turn around IFC Z is a positive turn around three Y.
+    const cx = p.cx ?? 0, cy = p.cy ?? 0;
+    const mat = new THREE.Matrix4().makeTranslation(p.dx + cx, p.dz ?? 0, -(p.dy + cy))
+      .multiply(new THREE.Matrix4().makeRotationY((p.angle * Math.PI) / 180))
+      .multiply(new THREE.Matrix4().makeTranslation(-cx, 0, cy));
+    // Placement acts on the file's own coordinates (as in the merge), then the shared origin keeps numbers small.
+    mat.premultiply(new THREE.Matrix4().makeTranslation(this.origin.x, this.origin.y, this.origin.z))
+      .multiply(new THREE.Matrix4().makeTranslation(-off.x, -off.y, -off.z));
+    m.object.matrixAutoUpdate = false;
+    m.object.matrix.copy(mat);
+    m.object.matrixWorldNeedsUpdate = true;
+    this.placeGrid();
+    this.fragments.update(true);
+    this.request();
+  }
+
+  setVisible(id: string, v: boolean) { const m = this.model(id); if (m) { m.object.visible = v; this.placeGrid(); this.request(); } }
+
+  async tint(id: string, color: string | null) {
+    const m = this.model(id);
+    if (!m) return;
+    // Colour by model goes on the materials, so transparency and the selection highlight combine with it.
+    if (color) await m.setColor(undefined, new THREE.Color(color) as never);
+    else await m.resetColor(undefined);
+    await this.fragments.update(true);
+    this.request();
+  }
+
+  /** Model transparency, view only: 1 = opaque. */
+  async setOpacity(id: string, opacity: number) {
+    const m = this.model(id);
+    if (!m) return;
+    this.opacities.set(id, opacity);
+    if (opacity >= 1) await m.resetOpacity(undefined);
+    else await m.setOpacity(undefined, opacity);
+    const g = this.ghosts.get(id);
+    if (g?.length) await m.setOpacity(g, Math.min(opacity, 0.15));
+    await this.fragments.update(true);
+    this.request();
+  }
+
+  /** Category, storey (parts inherit their whole's) and family (ObjectType, else type name) of every drawn element. */
+  async elementMeta(id: string): Promise<ElementMeta[]> {
+    const m = this.model(id);
+    if (!m) return [];
+    type Row = Record<string, unknown>;
+    const val = (r: Row | undefined, k: string) => ((r?.[k] as { value?: unknown } | undefined)?.value as string | number | undefined);
+    const ids = await m.getItemsIdsWithGeometry();
+    const rel = { attributes: true, relations: false };
+    const rows = (await m.getItemsData(ids, { attributesDefault: false, attributes: ["Name", "ObjectType"], relations: { IsTypedBy: rel, ContainedInStructure: rel, Decomposes: rel } } as never)) as Row[];
+    const storeyOf = new Map<number, string>(), parentOf = new Map<number, number>();
+    for (const r of rows) {
+      const lid = val(r, "_localId") as number;
+      const c = (r.ContainedInStructure as Row[] | undefined)?.[0];
+      if (c) storeyOf.set(lid, String(val(c, "Name") ?? "Sem pavimento"));
+      const d = (r.Decomposes as Row[] | undefined)?.[0];
+      if (d) parentOf.set(lid, val(d, "_localId") as number);
+    }
+    // Parts (curtain-wall members, stair flights…) take the storey of their whole, up to three levels.
+    for (let level = 0; level < 3; level++) {
+      const need = [...new Set([...parentOf].filter(([c, p]) => !storeyOf.has(c) && !storeyOf.has(p)).map(([, p]) => p))];
+      if (!need.length) break;
+      const ps = (await m.getItemsData(need, { attributesDefault: false, attributes: ["Name"], relations: { ContainedInStructure: rel, Decomposes: rel } } as never)) as Row[];
+      for (const r of ps) {
+        const lid = val(r, "_localId") as number;
+        const c = (r.ContainedInStructure as Row[] | undefined)?.[0];
+        if (c) storeyOf.set(lid, String(val(c, "Name") ?? "Sem pavimento"));
+        const d = (r.Decomposes as Row[] | undefined)?.[0];
+        if (d) parentOf.set(lid, val(d, "_localId") as number);
+      }
+    }
+    const storey = (lid: number): string | undefined => { for (let i = 0, x: number | undefined = lid; i < 5 && x != null; i++, x = parentOf.get(x)) { const s = storeyOf.get(x); if (s) return s; } return undefined; };
+    return rows.map((r) => {
+      const lid = val(r, "_localId") as number;
+      const t = (r.IsTypedBy as Row[] | undefined)?.[0];
+      return {
+        id: lid, type: String(val(r, "_category") ?? "").toUpperCase(), storey: storey(lid) || "Sem pavimento",
+        family: String(val(r, "ObjectType") ?? val(t, "Name") ?? "") || "(sem família)", name: String(val(r, "Name") ?? ""),
+      };
+    });
+  }
+
+  /** Shows the whole model except these items. */
+  async setHidden(id: string, hidden: number[]) {
+    const m = this.model(id);
+    if (!m) return;
+    this.hiddenIds.set(id, new Set(hidden));
+    this.capsKey = "";
+    await m.setVisible(undefined, true);
+    if (hidden.length) await m.setVisible(hidden, false);
+    await this.fragments.update(true);
+    this.request();
+  }
+
+  /** Elements made see-through one by one (0.15, as in IFC Merger Online), on top of the model transparency. */
+  async setGhost(id: string, ids: number[]) {
+    this.ghosts.set(id, ids);
+    this.capsKey = "";
+    await this.setOpacity(id, this.opacities.get(id) ?? 1);
+  }
+
+  /** Three (Y up) point → IFC axes (Z up). */
+  private static ifc(v: THREE.Vector3): [number, number, number] { return [v.x, -v.z, v.y]; }
+
+  /** Coordinates of a picked element: in the file's own axes and in the scene (after the model's placement). */
+  async coordinates(p: Picked) {
+    const m = this.model(p.modelId), off = this.offset.get(p.modelId);
+    if (!m || !off || !this.origin) return null;
+    m.object.updateMatrixWorld(true);
+    const toFrag = m.object.matrixWorld.clone().invert();
+    const local = (frag: THREE.Vector3) => Viewer.ifc(frag.clone().sub(off));
+    const scene = (frag: THREE.Vector3) => Viewer.ifc(frag.clone().applyMatrix4(m.object.matrixWorld).sub(this.origin!));
+    const pf = p.point.clone().applyMatrix4(toFrag);
+    const b = await m.getMergedBox([p.localId]);
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z));
+    const box = (f: (v: THREE.Vector3) => [number, number, number]) => {
+      const pts = corners.map(f), min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]!))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k]!)));
+      return { min, max, center: min.map((v, k) => (v + max[k]!) / 2) };
+    };
+    return { pointLocal: local(pf), pointScene: scene(pf), boxLocal: box(local), boxScene: box(scene) };
+  }
+
+  /** Item ids of the given IFC categories, without touching visibility. */
+  async categoryIds(id: string, cats: string[]): Promise<number[]> {
+    const m = this.model(id);
+    if (!m || !cats.length) return [];
+    const by = await m.getItemsOfCategories(cats.map((c) => new RegExp(`^${c}$`)));
+    return Object.values(by).flat();
+  }
+  async hideCategories(id: string, hidden: string[]): Promise<number[]> {
+    const m = this.model(id);
+    if (!m) return [];
+    await m.setVisible(undefined, true);
+    let ids: number[] = [];
+    if (hidden.length) {
+      const by = await m.getItemsOfCategories(hidden.map((c) => new RegExp(`^${c}$`)));
+      ids = Object.values(by).flat();
+      if (ids.length) await m.setVisible(ids, false);
+    }
+    await this.fragments.update(true);
+    this.request();
+    return ids;
+  }
+
+  async pick(ev: { clientX: number; clientY: number }): Promise<Picked | null> {
+    const mouse = new THREE.Vector2(ev.clientX, ev.clientY);
+    let best: Picked | null = null, dist = Infinity;
+    let stacked: number[] = [];
+    for (const [id, m] of this.fragments.models.list) {
+      if (!m.object.visible) continue;
+      // All hits along the ray: the first one inside the section box is picked; the rest are "behind this point".
+      const all = ((await m.raycastAll({ camera: this.camera, mouse, dom: this.renderer.domElement })) ?? []).filter((r) => this.inSection(r.point));
+      const r = all.sort((a, b) => a.distance - b.distance)[0];
+      if (r && r.distance < dist) { dist = r.distance; best = { modelId: id, localId: r.localId, point: r.point }; stacked = [...new Set(all.slice(1).map((x) => x.localId))].filter((x) => x !== r.localId); }
+    }
+    if (best) best.stacked = stacked;
+    return best;
+  }
+
+  async select(p: Picked | null, prev: Picked | null, tints: Map<string, string | null>) {
+    if (prev) {
+      const m = this.model(prev.modelId);
+      if (m) {
+        await m.resetHighlight([prev.localId]);
+        const c = tints.get(prev.modelId); // the highlight reset also drops the model colour of that element
+        if (c) await m.setColor([prev.localId], new THREE.Color(c) as never);
+      }
+    }
+    if (p) {
+      const m = this.model(p.modelId);
+      if (tints.get(p.modelId)) await m?.resetColor([p.localId]); // a material colour would hide the highlight
+      await m?.highlight([p.localId], { color: new THREE.Color("#22d3ee"), renderedFaces: RenderedFaces.TWO, opacity: 1, transparent: false } as never);
+    }
+    await this.fragments.update(true);
+    this.request();
+  }
+
+  fit() {
+    this.fly = null;
+    const box = new THREE.Box3();
+    // model.box already includes the model's placement.
+    for (const [, m] of this.fragments.models.list) if (m.object.visible) { m.object.updateMatrixWorld(true); box.union(m.box); }
+    if (box.isEmpty()) return;
+    const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+    const d = r / Math.sin((this.camera.fov * Math.PI) / 360);
+    this.camera.position.copy(c).add(new THREE.Vector3(0.7, 0.55, 0.7).normalize().multiplyScalar(d));
+    this.camera.updateProjectionMatrix();
+    this.controls.target.copy(c);
+    this.controls.update();
+    this.placeGrid();
+    this.fragments.update(true);
+    this.request();
+  }
+
+  /** Standard views turn around the current orbit centre with the same short flight as a double click. */
+  view(dir: "top" | "front" | "right" | "iso") {
+    const t = this.controls.target.clone(), d = this.camera.position.distanceTo(t);
+    const v = { top: new THREE.Vector3(0, 1, 0.001), front: new THREE.Vector3(0, 0, 1), right: new THREE.Vector3(1, 0, 0), iso: new THREE.Vector3(0.7, 0.55, 0.7).normalize() }[dir];
+    this.fly = { t0: performance.now(), fromT: t.clone(), toT: t.clone(), fromC: this.camera.position.clone(), toC: t.clone().add(v.normalize().multiplyScalar(d)) };
+    this.request();
+  }
+
+  /** Opens the visit over this view. `meta` and `off` come from the app: what each element is and what was switched off. */
+  async startVisit(input: HTMLElement, list: { id: string; meta: ElementMeta[]; off: Set<number>; hints?: DoorHints; layer?: Layer }[], o: Pick<VisitOptions, "onUi" | "onState" | "start" | "following" | "site" | "people">): Promise<Visit> {
+    const { Visit: V } = await import("./lib/visit/visit");
+    this.endVisit();
+    const sources = list.flatMap((x) => { const model = this.model(x.id); return model?.object.visible ? [{ id: x.id, model, meta: x.meta, hidden: x.off, hints: x.hints, layer: x.layer }] : []; });
+    this.fly = null; this.controls.enabled = false; this.cube.root.style.display = "none";
+    this.visit = new V({ renderer: this.renderer, host: this.host, sources, origin: (this.origin ?? new THREE.Vector3()).clone(), from: { position: this.camera.position.clone(), target: this.controls.target.clone() }, ...o }, input);
+    void this.visit.start();
+    return this.visit;
+  }
+  /** Models opened during the visit join it. */
+  async growVisit(list: { id: string; meta: ElementMeta[]; off: Set<number>; hints?: DoorHints; layer?: Layer }[], progress: (pct: number) => void): Promise<boolean> {
+    const sources = list.flatMap((x) => { const model = this.model(x.id); return model ? [{ id: x.id, model, meta: x.meta, hidden: x.off, hints: x.hints, layer: x.layer }] : []; });
+    return this.visit && sources.length ? this.visit.include(sources, progress) : false;
+  }
+  async shrinkVisit(id: string): Promise<boolean> { return this.visit ? this.visit.exclude(id) : false; }
+  endVisit() {
+    if (!this.visit) return;
+    this.visit.dispose(); this.visit = null;
+    this.controls.enabled = true; this.cube.root.style.display = "";
+    this.renderer.setPixelRatio(this.fullRatio); this.resize(); void this.fragments.update(true); this.request();
+  }
+
+  /** How many draw calls the last frame took (for the status line). */
+  get drawCalls() { return this.renderer.info.render.calls; }
+
+  private static makeGrid(size: number, cell: number) {
+    const g = new THREE.GridHelper(size, Math.round(size / cell), 0x8a94a3, 0xc9ced8);
+    (g.material as THREE.Material).transparent = true;
+    (g.material as THREE.Material).opacity = 0.45;
+    g.layers.set(OVERLAY);
+    return g;
+  }
+
+  /** Grid under the visible models: their footprint plus a margin, lines on whole metres of the project coordinates. */
+  placeGrid() {
+    const box = new THREE.Box3();
+    for (const [, m] of this.fragments.models.list) if (m.object.visible) { m.object.updateMatrixWorld(true); box.union(m.box); }
+    if (box.isEmpty()) return;
+    const o = this.origin ?? new THREE.Vector3(), sz = box.getSize(new THREE.Vector3());
+    const span = Math.max(sz.x, sz.z), cell = span <= 150 ? 1 : span <= 400 ? 2 : span <= 1000 ? 5 : 10;
+    const size = Math.ceil((span * 1.2 + 10) / (cell * 10)) * cell * 10; // 10% margin each side, at least 5 m
+    const c = box.getCenter(new THREE.Vector3());
+    // Snap the centre so the lines fall on whole cells of the project coordinates (scene 0 = file origin).
+    const snap = (v: number, off: number) => Math.round((v - off) / cell) * cell + off;
+    const key = `${size}|${cell}`;
+    if (key !== this.gridKey) {
+      const vis = this.grid.visible;
+      this.scene.remove(this.grid); this.grid.geometry.dispose(); (this.grid.material as THREE.Material).dispose();
+      this.grid = Viewer.makeGrid(size, cell); this.grid.visible = vis; this.scene.add(this.grid);
+      this.gridKey = key;
+    }
+    const half = (size / cell) % 2 ? cell / 2 : 0; // odd number of cells: lines sit half a cell from the centre
+    this.grid.position.set(snap(c.x, o.x) + half, box.min.y, snap(c.z, o.z) + half);
+    this.sceneRadius = Math.max(sz.length() / 2, 5);
+    this.request();
+  }
+
+  /** Home view of the ViewCube: isometric around the current orbit centre. */
+  home() { this.view("iso"); }
+
+  dispose() { this.endVisit(); this.cube.root.remove(); this.disposed = true; this.controls.dispose(); this.renderer.dispose(); this.fragments.dispose(); }
+}
+
+/** Moves one face; it never crosses the opposite face (keeps 5 cm). */
+export function moveFace(b: SectionBox, f: Face, value: number): SectionBox {
+  if (!Number.isFinite(value)) return b;
+  const min = [...b.min] as SectionBox["min"], max = [...b.max] as SectionBox["max"];
+  if (f.side === "min") min[f.axis] = Math.min(value, max[f.axis] - 0.05);
+  else max[f.axis] = Math.max(value, min[f.axis] + 0.05);
+  return { min, max };
+}
