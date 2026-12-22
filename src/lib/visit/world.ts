@@ -18,6 +18,19 @@ const CELL = 20, CELL_Y = 6;
 /** Dense pieces are kept in smaller blocks, one storey high, so that those behind walls can be left out of the picture one room at a time. */
 const FINE: Partial<Record<Kind, number>> = { furniture: 6, ceramic: 6, generic: 8, glass: 10, frame: 10, rail: 10 }, FINE_Y = 3;
 
+/** Some programs write solids inside out. A closed one is told by its volume: its faces and normals are turned to look outwards. Returns whether the triangles must be read backwards. */
+function outward(p: THREE.Vector3[], n: THREE.Vector3[], idx: ArrayLike<number>, flip: boolean): boolean {
+  let vol = 0, X = 0, Y = 0, Z = 0, area = 0, agree = 0; const o = p[0]; if (!o || idx.length < 12) return flip;
+  for (let k = 0; k < idx.length; k += 3) {
+    const a = p[idx[k]!]!, b = p[idx[k + 1]!]!, c = p[idx[k + 2]!]!, ax = a.x - o.x, ay = a.y - o.y, az = a.z - o.z, bx = b.x - o.x, by = b.y - o.y, bz = b.z - o.z, cx = c.x - o.x, cy = c.y - o.y, cz = c.z - o.z;
+    vol += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+    const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az, fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx, m = n[idx[k]!]!;
+    X += fx; Y += fy; Z += fz; area += Math.hypot(fx, fy, fz); agree += fx * m.x + fy * m.y + fz * m.z;
+  }
+  if (!(area > 0) || Math.hypot(X, Y, Z) > area * 1e-3 || Math.abs(vol) < 1e-9) return flip; // open: there is no outside
+  const out = vol < 0; if ((out ? -agree : agree) < 0) for (const m of n) m.negate();
+  return out;
+}
 const span = (p: ArrayLike<number>) => { let m = 0; for (let k = 0; k < 3; k++) { let a = Infinity, b = -Infinity; for (let i = k; i < p.length; i += 3) { a = Math.min(a, p[i]!); b = Math.max(b, p[i]!); } m = Math.max(m, b - a); } return m; };
 const extent = (q: Part) => { const b = new THREE.Box3().setFromPoints(q.p), s = b.getSize(new THREE.Vector3()); return Math.max(s.x, s.y, s.z); };
 
@@ -141,7 +154,8 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
       }
       if (!own) { const a = new THREE.Vector3(), b = new THREE.Vector3(); for (let k = 0; k < idx.length; k += 3) { const [i, j, l] = [idx[k]!, idx[k + 1]!, idx[k + 2]!]; a.subVectors(p[j]!, p[i]!); b.subVectors(p[l]!, p[i]!); a.cross(b); n[i]!.add(a); n[j]!.add(a); n[l]!.add(a); } n.forEach((x) => x.normalize()); }
       const sm = md.sampleId === undefined ? undefined : look.samples.get(md.sampleId), m = sm ? look.mats.get(sm.material) : undefined;
-      out.push({ p, n, i: idx, flip: t.determinant() < 0, rgb: m ? [m.r, m.g, m.b] : [190, 190, 190], clear: !!m && m.a < 230, turn: md.transform ? t.clone() : undefined });
+      const flip = outward(p, n, idx, t.determinant() < 0);
+      out.push({ p, n, i: idx, flip, rgb: m ? [m.r, m.g, m.b] : [190, 190, 190], clear: !!m && m.a < 230, turn: md.transform ? t.clone() : undefined });
     }
     return out;
   };

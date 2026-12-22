@@ -249,14 +249,18 @@ export class Visit {
     ao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.4, thickness: 1, scale: 1.25, samples: 12, distanceFallOff: 1, screenSpaceRadius: false });
     ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, radiusExponent: 1.5, rings: 2, samples: 12 });
     // Storeys cut away while moving across the plan must not leave their contact shadows behind.
-    (ao as unknown as { normalMaterial: THREE.Material }).normalMaterial.onBeforeCompile = (sh) => {
-      sh.uniforms["uT"] = this.fin.lens.uT; sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vTop;").replace("#include <project_vertex>", "#include <project_vertex>\nvTop = (modelMatrix * vec4(transformed, 1.0)).y;");
-      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "varying float vTop; uniform float uT;\nvoid main() {\nif (vTop > uT) discard;");
+    // Some files draw their solids inside out: what is seen always faces the eye, or the room would count as buried and turn black.
+    const facing = (ao as unknown as { normalMaterial: THREE.Material }).normalMaterial; facing.side = THREE.DoubleSide;
+    facing.onBeforeCompile = (sh) => {
+      sh.uniforms["uT"] = this.fin.lens.uT; sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vTop; varying vec3 vEye;").replace("#include <project_vertex>", "#include <project_vertex>\nvTop = (modelMatrix * vec4(transformed, 1.0)).y; vEye = mvPosition.xyz;");
+      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "varying float vTop; varying vec3 vEye; uniform float uT;\nvoid main() {\nif (vTop > uT) discard;").replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nif (dot(normal, vEye) > 0.0) normal = -normal;");
     };
     // Glass and sky must not darken what is behind them.
     const inner = ao as unknown as { _overrideVisibility: () => void; _visibilityCache: THREE.Object3D[] };
     inner._overrideVisibility = () => this.scene.traverseVisible((x) => { const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m && (m.transparent || x.userData["noAO"])) inner._visibilityCache.push(x); });
     const push = inner._overrideVisibility; inner._overrideVisibility = () => { push(); for (const x of inner._visibilityCache) x.visible = false; };
+    // Contact shadows are a hint: whatever goes wrong in them, a surface keeps a good part of its light.
+    const blend = (ao as unknown as { blendMaterial: THREE.ShaderMaterial }).blendMaterial; blend.fragmentShader = blend.fragmentShader.replace("texel.rgb, intensity", "max(texel.rgb, vec3(0.3)), intensity");
     this.composer.addPass(ao); this.composer.addPass(new OutputPass());
     this.w = 0; // sizes are set on the next frame
   }
