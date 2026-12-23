@@ -281,7 +281,7 @@ export class Visit {
     const far = Array.from({ length: 24 }, (_, i) => new THREE.Vector3(Math.cos(i * 0.2618 + 0.05), 0, Math.sin(i * 0.2618 + 0.05))), views = (p: THREE.Vector3) => { const e = p.clone().setY(p.y + 1.5); return far.filter((d) => !g.cast(e, d, 80)).length; };
     // The facade that faces the front most squarely, for buildings turned in plan.
     const front = this.front(w);
-    let best: (Entry & { s: number }) | null = null;
+    let best: (Entry & { s: number; grand: boolean }) | null = null;
     // Kept for the report: the other doors considered and why the likely ones were left out.
     const seen: { s: number; t: string }[] = [], label = (d: Door, face: number) => `${d.name.split(":")[0]!.trim().slice(0, 60)}${/:(\d{5,})/.exec(d.name) ? ` [${/:(\d{5,})/.exec(d.name)![1]}]` : ""}, nível ${(d.base - w.groundY).toFixed(2).replace(".", ",")}, ${d.width.toFixed(2).replace(".", ",")} m, ${face > 0.7 ? "frente" : face < -0.7 ? "fundos" : "lateral"}`;
     for (const d of w.doors) {
@@ -301,18 +301,44 @@ export class Visit {
       if (main && !main.has(inside.x, inside.z)) { no("fora do bloco principal", 25); continue; } // an annex, a gatehouse, a bin store
       if (rise > 1.3 && side(sgn, 4) === null) { no("parece sacada", 8); continue; } // a balcony, not a way in
       const out = d.normal.clone().multiplyScalar(sgn), face = out.dot(front);
-      const score = face * 16 + Math.min(Math.abs(oa - ob), 9) * 0.6 + (/principal|entrada|social|hall|portaria/i.test(d.name) ? 6 : 0) - (/servi[çc]o|t[ée]cnic|lixo|g[áa]s|dep[óo]sito|garag/i.test(d.name) ? 5 : 0) - (/corta.?fogo|antip[âa]nico|emerg[êe]ncia|\bpcf\b/i.test(d.name) ? 20 : 0) + (/elevador/i.test(d.name) ? 0 : /autom[áa]tic/i.test(d.name) ? 8 : /vidro|pivotante/i.test(d.name) ? 4 : 0) + Math.min(d.width, 4) * 2 + d.leaves.length - rise * 2 - (country ? 0 : 25);
+      const score = face * 16 + Math.min(Math.abs(oa - ob), 9) * 0.6 + (/principal|entrada|social|hall|portaria/i.test(d.name) ? 6 : 0) - (/servi[çc]o|t[ée]cnic|lixo|g[áa]s|dep[óo]sito|garag/i.test(d.name) ? 5 : 0) - (/corta.?fogo|antip[âa]nico|emerg[êe]ncia|\bpcf\b/i.test(d.name) ? 20 : 0) + (/elevador/i.test(d.name) ? 0 : /autom[áa]tic/i.test(d.name) ? 8 : /vidro|pivotante/i.test(d.name) ? 4 : 0) + Math.min(d.width, 4) * 2 + d.leaves.length - rise * 2 - (country ? 0 : 25) - (d.width < 1.4 && w.seats.some((s) => s.kind === "basin" && Math.abs(s.height - d.base) < 1.6 && Math.hypot(s.p.x - inside.x, s.p.z - inside.z) < 3) ? 14 : 0); // a washroom with a door to the yard
       seen.push({ s: score, t: `${label(d, face)}: ${score.toFixed(1).replace(".", ",")} pontos${country ? "" : ", dá para um pátio ou lugar fechado"}` });
-      if (!best || score > best.s) best = { s: score, p: inside, yaw: Math.atan2(out.x, out.z), door: d.center.clone(), out, body, walkIn: true, note: `${d.name.trim()}, ${d.width.toFixed(2).replace(".", ",")} m, ${face > 0.7 ? "frente" : face < -0.7 ? "fundos" : "lateral"}` };
+      if (!best || score > best.s) best = { s: score, p: inside, yaw: Math.atan2(out.x, out.z), door: d.center.clone(), out, body, walkIn: true, grand: d.width >= 1.4 || /principal|entrada|social|hall|portaria|autom[áa]tic|vidro|pivotante/i.test(d.name), note: `${d.name.trim()}, ${d.width.toFixed(2).replace(".", ",")} m, ${face > 0.7 ? "frente" : face < -0.7 ? "fundos" : "lateral"}` };
     }
     const names = new Map<string, number>(); for (const x of seen.sort((x, y) => y.s - x.s)) names.set(x.t, (names.get(x.t) ?? 0) + 1);
     this.rivals = [...names].slice(0, 12).map(([t, n]) => (n > 1 ? `${t} (${n} iguais)` : t));
+    if (!best?.grand && main) { const hall = this.openHall(w, main, front, views); if (hall) return hall; } // nothing that looks like a main door: is there a way in without one?
     if (best) return best;
     // The main building shows no outer door: come up to its widest side, then appear inside.
     const c = body.getCenter(new THREE.Vector3()), size = body.getSize(new THREE.Vector3()), out = size.x > size.z ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
     const door = c.clone().addScaledVector(out, (size.x > size.z ? size.z : size.x) / 2), yaw = Math.atan2(out.x, out.z);
     for (const y of [land ? land(c.x, c.z) : w.groundY, ...w.storeys.map((s) => s.y)]) { const p = this.spot(c.x, y, c.z, main); if (p) return { p, yaw, door, out, body, walkIn: false }; }
     return { p: new THREE.Vector3(door.x, w.groundY, door.z).addScaledVector(out, 6), yaw, door, out, body, walkIn: false };
+  }
+  /** Buildings entered through a wide covered hall, open to the air and with no door of its own. The rooms open to it. */
+  private openHall(w: World, main: Mass, front: THREE.Vector3, views: (p: THREE.Vector3) => number): Entry | null {
+    const g = this.ground!, b = main.box, side = new THREE.Vector3(-front.z, 0, front.x), levels = w.storeys.filter((s) => !s.roof && s.doors >= 3 && s.y > b.min.y - 1.5 && s.y < b.max.y);
+    let best: (Entry & { s: number }) | null = null; const o = new THREE.Vector3();
+    for (const s of levels) for (let x = b.min.x + 1; x < b.max.x; x += 2) for (let z = b.min.z + 1; z < b.max.z; z += 2) {
+      if (!main.has(x, z)) continue; const y = g.height(x, s.y + 0.05, z, 0.3); if (y === null || Math.abs(y - s.y) > 0.2 || !g.covered(o.set(x, y, z))) continue;
+      for (const [d, n] of [[front, side], [side, front]] as const) {
+        const eye = new THREE.Vector3(x, s.y + 1.4, z), l = g.cast(eye, n, 14), r = l && g.cast(eye, n.clone().negate(), 14); if (!l || !r) continue;
+        const width = l.distance + r.distance; if (width < 3.5 || width > 14 || Math.abs(l.normal.dot(n)) < 0.9 || Math.abs(r.normal.dot(n)) < 0.9) continue;
+        const mid = new THREE.Vector3(x, s.y, z).addScaledVector(n, (l.distance - r.distance) / 2), e = mid.clone().setY(s.y + 1.4);
+        // Walks out along the middle line both ways, until there is sky above.
+        const reach = (sg: number) => { const h = g.cast(e, d.clone().multiplyScalar(sg), 45)?.distance ?? 45; for (let k = 1; k < h - 1.5; k++) { const q = mid.clone().addScaledVector(d, sg * k), f = g.height(q.x, s.y + 0.05, q.z, 0.8); if (f === null) return null; if (!g.covered(q.setY(f))) return k; } return null; };
+        const A = reach(1), B = reach(-1); if (A === null && B === null) continue;
+        const wall = (sg: number) => Math.min(45, g.cast(e, d.clone().multiplyScalar(sg), 45)?.distance ?? 45), long = (A ?? wall(1)) + (B ?? wall(-1)); if (long < Math.max(8, width)) continue; // a porch
+        for (const [sg, k] of [[1, A], [-1, B]] as const) {
+          if (k === null) continue; const out = d.clone().multiplyScalar(sg), door = mid.clone().addScaledVector(out, k), see = views(door.clone().addScaledVector(out, 4)); if (see < 4) continue;
+          const rooms = w.doors.filter((q) => { if (q.flap || Math.abs(q.base - s.y) > 0.5) return false; const v = q.center.clone().sub(door), t = -v.dot(out); return t > 0 && t < long && Math.abs(v.dot(n)) < width / 2 + 1; }).length; if (rooms < 2) continue;
+          const score = Math.min(width, 8) * 1.5 + Math.min(long, 25) * 0.6 + rooms * 1.5 + see * 0.5 + out.dot(front) * 10; if (best && score <= best.s) continue;
+          let p: THREE.Vector3 | null = null; for (const m of [3.5, 4.5, 2.5, 5.5]) for (const u of [0, 0.8, -0.8, 1.6, -1.6]) { if (p) break; const q = door.clone().addScaledVector(out, -m).addScaledVector(n, u), f = g.height(q.x, s.y + 0.05, q.z, 0.3); if (f !== null && Math.abs(f - y) < 0.12 && g.free(q.x, f, q.z, 0.4)) p = q.setY(f); }
+          if (p) best = { s: score, p, yaw: Math.atan2(out.x, out.z), door, out, body: b, walkIn: true, note: `hall aberto, sem porta, ${width.toFixed(1).replace(".", ",")} m de largura, ${rooms} portas dão para ele` };
+        }
+      }
+    }
+    return best;
   }
   private front(w: World) { let r = new THREE.Vector3(0, 0, 1), f = -1; for (let k = 0; k < 4; k++) { const a = w.bearing + (k * Math.PI) / 2, v = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)); if (v.z > f) { f = v.z; r = v; } } return r; }
 
