@@ -18,6 +18,7 @@ import { Crowd, type Amount } from "./crowd";
 import { EYE, Ground, type Plan } from "./ground";
 import { assignWays } from "./escalators";
 import { Mirror, teachSpot } from "./mirror";
+import { Notes, type Pen } from "./notes";
 import { Cabin, findLifts, plain, type Lift, type LiftStop } from "./lifts";
 import { daylight, northVector, sunAt, sunVector, today, type SunPlace } from "./solar";
 import type { SiteHint } from "./door-hints";
@@ -101,6 +102,7 @@ export class Visit {
     this.camera.rotation.order = "YXZ";
     this.pmrem = new THREE.PMREMGenerator(r);
     this.sky.scale.setScalar(1200); this.sky.userData["noAO"] = true;
+    this.notes = new Notes({ renderer: this.o.renderer, camera: this.camera, origin: this.o.origin, ground: () => this.ground, xray: () => this.ui.xray, far: () => !!this.orbit, redraw: () => { this.dirty = Math.max(this.dirty, 2); } });
     this.scene.add(this.sky, this.hemi, this.sun, this.sun.target, this.lamp);
     this.sun.castShadow = true; this.sun.shadow.mapSize.setScalar(phone ? 1024 : 4096); this.sun.shadow.normalBias = 0.03; this.sun.shadow.bias = -0.0002;
     this.ui = { phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", orbit: null, planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", concrete: "form", steel: "primer", palette: "vivid", skin: {}, dressing: null, crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, city: { mode: "none", state: "off", note: "", credit: "", place: false, key: false, wait: false, lift: 0, free: 3 }, ...this.firstPlace(o.site ?? {}) };
@@ -213,6 +215,16 @@ export class Visit {
     if (this.ui.mode === "walk" && !this.ui.xray && !g.free(this.feet.x, this.feet.y, this.feet.z)) { const p = this.landing(this.feet.x, this.feet.z, this.feet.y, 3) ?? this.spot(this.feet.x, this.feet.y, this.feet.z); if (p) this.stand(p, this.yaw, this.pitch); }
   }
   private mirror: Mirror | null = null;
+  /** Sketches and measures. */
+  readonly notes: Notes;
+  /** A tool in hand: clicks place points instead of walking, and the mouse is free. The keys still walk. */
+  pen(p: Pen | null) { if (p) { this.lookOff(); if (this.orbit) this.setOrbit({ paused: true }); else if (this.tour || this.ui.planning) this.stopTour(); this.move = null; } this.notes.hold(p); if (this.el) this.el.style.cursor = p ? "crosshair" : ""; }
+  /** Takes the visitor to a sketch: in front of it when there is floor there, looking at it. */
+  goTo(center: THREE.Vector3, size: number) {
+    if (!this.ground || this.busy) return; if (this.flight) this.skip(); this.manual(); if (this.orbit) this.grounded(); const c = center.clone().add(this.o.origin), g = this.ground, at = new THREE.Vector3(); let best: THREE.Vector3 | null = null, score = -1e9;
+    for (const d of [Math.max(2, size * 1.6), 1.5, 4, 7]) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d; for (const from of [c.y + 0.6, c.y - 1.2]) { const y = g.height(x, from, z, 3.2); if (y === null) continue; if (!g.free(x, y, z)) continue; at.set(x, y + EYE, z); const near = -Math.abs(d - Math.max(2, size * 1.6)) - Math.abs(at.y - c.y) * 0.4 + (g.sees(at, c.clone().lerp(at, 0.04)) ? 20 : 0); if (near > score) { score = near; best = new THREE.Vector3(x, y, z); } } }
+    if (!best) return; const dx = c.x - best.x, dz = c.z - best.z; this.stand(best, Math.atan2(-dx, -dz), Math.atan2(c.y - best.y - EYE, Math.hypot(dx, dz))); this.set({ mode: "walk" });
+  }
   /** Mirrors of the building, if there are any. */
   private glaze() { this.mirror?.dispose(); this.mirror = null; if (!this.world!.blocks.some((b) => b.kind === "mirror")) return; teachSpot(); this.mirror = new Mirror(this.o.renderer, this.scene, this.world!, this.ground!, this.best === 1); if (!this.mirror.any) { this.mirror.dispose(); this.mirror = null; } }
   private isTechnical(w: World) { return w.blocks.some((b) => b.kind === "concrete" || b.kind === "steel" || b.kind === "mep"); }
@@ -706,6 +718,7 @@ export class Visit {
     this.dragging = false; this.el = el;
     on(document, "pointerlockchange", () => { if (document.pointerLockElement === el) { this.held = true; this.set({ look: "lock" }); } else if (this.ui.look === "lock") { this.lookEnd = performance.now(); this.set({ look: "off" }); } });
     on(document, "pointerlockerror", () => { if (!this.held) { const l = this.lockable; if (l && this.ui.look === "off") { this.lockable = false; this.set({ look: "free" }); el.style.cursor = "crosshair"; } } });
+    on<PointerEvent>(el, "pointermove", (e) => { if (!this.notes.busy || this.dragging || e.pointerType !== "mouse" || e.buttons) return; this.notes.aim(e); });
     let was: { x: number; y: number } | null = null; // free pointer: last place
     on(el, "pointerleave", () => { was = null; this.edge = 0; }); on(window, "blur", () => { was = null; this.edge = 0; });
     on<PointerEvent>(el, "pointermove", (e) => {
@@ -733,6 +746,7 @@ export class Visit {
     });
     const up = (e: PointerEvent) => { if (!down || e.pointerId !== down.id) return; const d = down; down = null; this.dragging = false; if (e.type === "pointerup" && !d.far && performance.now() - d.t < 500) {
       if (this.onTap?.()) return;
+      if (this.notes.busy || (this.ui.look !== "lock" && !this.busy && !this.flight)) { if (this.notes.tap(e)) return; }
       if (this.orbit) { this.setOrbit({ paused: !this.orbit.ui.paused }); return; }
       if (e.pointerType === "mouse" && e.button === 0 && this.ui.look === "off" && !this.hop) { if (this.flight) this.skip(); this.stopTour(); this.lookOn(); return; } // first click takes the mouse, the next ones walk
       const r = el.getBoundingClientRect(); this.go(this.ui.look === "lock" ? { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 } : e, el);
@@ -818,11 +832,12 @@ export class Visit {
     if (!this.dirty && now - this.idle > 60) { this.idle = now; this.ground.warm(this.camera.position, 22); }
     if (this.dirty) this.idle = now + 200;
     if (this.envDue && now >= this.envDue) { this.envDue = 0; this.bakeEnv(); this.dirty = 3; }
-    this.share(now);
+    this.share(now); this.notes.tick(this.dirty > 0);
     if (this.dirty <= 0) return;
     this.dirty--;
     if (this.mirror) { this.mirror.shine(this.sunDir, this.sun); if (glass) this.mirror.take(this.level, me); }
     if (this.composer && this.ao) { this.ao.enabled = this.xk < 0.02; this.composer.render(dt); } else this.o.renderer.render(this.scene, this.camera);
+    this.notes.draw();
     if (this.lent.length) { for (const b of this.lent) if ((b.miss ?? 0) >= BLIND) b.mesh.visible = false; this.lent.length = 0; }
     this.tune(gap);
   }
@@ -1170,7 +1185,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   }
 
   dispose() {
-    this.lookOff(); this.dead = true; this.city?.dispose(); this.cabin?.dispose(); this.mirror?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
+    this.lookOff(); this.dead = true; this.notes.dispose(); this.city?.dispose(); this.cabin?.dispose(); this.mirror?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
     const r = this.o.renderer, s = this.saved;
     this.ao?.dispose(); this.composer?.dispose(); this.env?.dispose(); this.pmrem.dispose();
     this.scene.traverse((x) => (x as THREE.Mesh).geometry?.dispose());

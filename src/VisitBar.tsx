@@ -4,6 +4,8 @@ import SunPanel from "./SunPanel";
 import CityPanel from "./CityPanel";
 import FinishPanel from "./FinishPanel";
 import Minimap from "./Minimap";
+import NotesPanel from "./NotesPanel";
+import type { NotesApi } from "./useNotes";
 import { PEOPLE } from "./lib/visit/people";
 import faces from "./lib/visit/people/people.webp?inline";
 import { AMOUNTS, type Amount } from "./lib/visit/crowd";
@@ -14,14 +16,20 @@ const P: Record<string, string> = {
   crowd: "M9 5a2.7 2.7 0 1 0 0 5.4A2.7 2.7 0 0 0 9 5zM3 19c0-3.7 2.5-5.7 6-5.7s6 2 6 5.7M16 5.6a2.4 2.4 0 0 1 0 4.6M17.5 13.6c2.2.6 3.5 2.4 3.5 5.4",
   city: "M3 21h18M5 21V9h6v12M11 21V4h8v17M8 12.5v.01M8 16.5v.01M14 8v.01M16.5 8v.01M14 12v.01M16.5 12v.01M14 16v.01M16.5 16v.01",
   drone: "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM10.5 10.5L6 6M13.5 10.5L18 6M10.5 13.5L6 18M13.5 13.5L18 18M5.5 3a2.5 2.5 0 1 0 0 5M18.5 3a2.5 2.5 0 1 1 0 5M5.5 21a2.5 2.5 0 1 1 0-5M18.5 21a2.5 2.5 0 1 0 0-5", play: "M7 4.5v15l12-7.5z", pause: "M8 5v14M16 5v14",
+  pen: "M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.8zM14.5 6l3.5 3.5", ruler: "M3 16.5L16.5 3 21 7.5 7.5 21zM7 12.5l2 2M10 9.5l3 3M13 6.5l2 2",
   add: "M12 5v14M5 12h14", bin: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3", models: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2", level: "M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5", full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", exit: "M6 6l12 12M18 6L6 18",
 };
 const Ic = ({ n }: { n: keyof typeof P }) => <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>;
 
 /** Controls over the visit: few, large and in plain words, because clients use them. */
 export interface Adding { pick: (files: FileList) => void; /** models of the visit; one alone cannot leave */ models: { id: string; name: string; info: string; fixed?: boolean }[]; remove: (id: string) => void; /** what is being prepared now */ status: string | null; /** a decision that only the visitor can take */ ask?: { text: string; yes: string; onYes: () => void; no: string; onNo: () => void } | null }
-export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; adding?: Adding }) {
-  const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | "city" | null>(null);
+export default function VisitBar({ visit, ui, title, onExit, adding, notes }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; adding?: Adding; notes?: NotesApi }) {
+  const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | "city" | "draw" | "measure" | null>(null);
+  const [note, setNote] = useState<string | null>(null), noting = open === "draw" || open === "measure";
+  useEffect(() => { visit?.notes.show(notes?.world ?? [], note); }, [visit, notes?.world, note, ui?.phase === "ready"]);
+  useEffect(() => { if (!visit) return; visit.notes.onPick = (id) => { setNote(id); setOpen(notes?.list.find((s) => s.id === id)?.kind === "measure" ? "measure" : "draw"); visit.lookOff(); }; return () => { visit.notes.onPick = null; }; }, [visit, notes?.list]);
+  useEffect(() => { if (!noting) setNote(null); }, [noting]);
+  useEffect(() => { if (ui?.look !== "off" && noting && ui?.look) setOpen(null); }, [ui?.look]); // eslint-disable-line react-hooks/exhaustive-deps
   const [lost, setLost] = useState(false);
   const [hint, setHint] = useState(true);
   const [keys, setKeys] = useState<"on" | "fading" | "gone">("on");
@@ -32,10 +40,10 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
   useEffect(() => { if (!begun) return; const a = setTimeout(() => setKeys("fading"), 30000), b = setTimeout(() => setKeys("gone"), 31600); return () => { clearTimeout(a); clearTimeout(b); }; }, [begun]);
   useEffect(() => { if (ui?.mode !== "walk") return; setHint(true); const h = setTimeout(() => setHint(false), ui.look === "off" ? 9000 : 6000); return () => clearTimeout(h); }, [ui?.mode, ui?.look]);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.fullscreenElement) { e.stopImmediatePropagation(); if (ui && ui.look !== "off") visit?.lookOff(); else if (ui?.mode === "fly") void visit?.overfly(); else if (visit && performance.now() - visit.lookEnd < 500) return; else if (open) setOpen(null); else onExit(); } };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.fullscreenElement) { e.stopImmediatePropagation(); if (ui && ui.look !== "off") visit?.lookOff(); else if (ui?.mode === "fly") void visit?.overfly(); else if (visit && performance.now() - visit.lookEnd < 500) return; else if (open && note) setNote(null); else if (open) setOpen(null); else onExit(); } };
     window.addEventListener("keydown", k, { capture: true });
     return () => window.removeEventListener("keydown", k, { capture: true });
-  }, [open, onExit, visit, ui]);
+  }, [open, note, onExit, visit, ui]);
   const full = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.().catch(() => {}); };
   // During the flight the controls leave the picture after a few seconds without a touch or a move of the mouse.
   const flying = ui?.mode === "fly", [still, setStill] = useState(false), asleep = useRef(false), woke = useRef(-1e9); // the tap that brings the controls back does nothing else
@@ -44,7 +52,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
     const on = ["pointermove", "pointerdown", "keydown", "wheel"] as const; for (const k of on) window.addEventListener(k, wake); return () => { asleep.current = false; clearTimeout(h); for (const k of on) window.removeEventListener(k, wake); };
   }, [flying]);
   // With a menu open, a click or tap on the model only closes it. Dragging still turns the view, to look at the choice made.
-  useEffect(() => { if (!visit) return; visit.onTap = () => { if (performance.now() - woke.current < 700) return true; if (!open) return false; setOpen(null); return true; }; return () => { visit.onTap = null; }; }, [visit, open]);
+  useEffect(() => { if (!visit) return; visit.onTap = () => { if (performance.now() - woke.current < 700) return true; if (!open || noting) return false; setOpen(null); return true; }; return () => { visit.onTap = null; }; }, [visit, open, noting]);
   const tog = (k: typeof open) => setOpen((o) => (o === k ? null : k));
 
   return (
@@ -82,7 +90,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
       {ready && ui.mode === "tour" && <div className="v-note">{ui.planning ? "Planejando o passeio…" : "Passeio guiado · clique para assumir o controle"}</div>}
       {ready && flying && ui.orbit && !open && <FlyPanel visit={visit!} o={ui.orbit} touch={touch} />}
       {ready && visit && ui.mode !== "enter" && !flying && <Minimap visit={visit} ui={ui} />}
-      {ready && touch && !follow && !open && ui.mode !== "enter" && !flying && <><Stick label="Andar" icon="walk" onMove={(x, y) => visit?.stick(x, y)} /><Stick right label="Olhar" icon="eye" onMove={(x, y) => visit?.gaze(x, y)} /></>}
+      {ready && touch && !follow && (!open || (noting && !note)) && ui.mode !== "enter" && !flying && <><Stick label="Andar" icon="walk" onMove={(x, y) => visit?.stick(x, y)} /><Stick right label="Olhar" icon="eye" onMove={(x, y) => visit?.gaze(x, y)} /></>}
       {ready && ui.look === "lock" && <i className="v-dot" aria-hidden="true" />}
 
       {ready && !follow && open === "paint" && <FinishPanel visit={visit!} ui={ui} />}
@@ -103,6 +111,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
 <SunPanel visit={visit!} ui={ui} />
       )}
       {ready && !follow && open === "city" && <CityPanel visit={visit!} city={ui.city} />}
+      {ready && !follow && notes && noting && <NotesPanel key={open} visit={visit!} notes={notes} tab={open} touch={touch} selected={note} onSelect={setNote} onClose={() => setOpen(null)} />}
       {ready && ui.city.wait && <div className="v-note" role="status">Carregando a vizinhança…</div>}
       {ready && ui.city.state === "on" && ui.city.credit && <div className="v-credit">{ui.city.credit}</div>}
       {ready && !follow && open === "level" && (
@@ -120,6 +129,8 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
           <button className={ui.xray ? "on" : ""} aria-pressed={ui.xray} onClick={() => visit?.xray(!ui.xray)}><Ic n="xray" /><span>Raio X</span></button>
           <button className={ui.crowd !== "none" ? "on" : ""} aria-expanded={open === "crowd"} onClick={() => { setLost(false); tog("crowd"); }}><Ic n="crowd" /><span>Pessoas</span></button>
           <button aria-expanded={open === "paint"} onClick={() => tog("paint")}><Ic n="paint" /><span>Acabamentos</span></button>
+          {notes && <><button className={open === "draw" ? "on" : ""} aria-expanded={open === "draw"} title="Desenhar e comentar no modelo" onClick={() => { setNote(null); tog("draw"); }}><Ic n="pen" /><span>Rascunho</span></button>
+          <button className={open === "measure" ? "on" : ""} aria-expanded={open === "measure"} onClick={() => { setNote(null); tog("measure"); }}><Ic n="ruler" /><span>Medir</span></button></>}
           <button aria-expanded={open === "sun"} onClick={() => tog("sun")}><Ic n="sun" /><span>Sol</span></button>
           <button className={ui.city.state === "on" ? "on" : ""} aria-expanded={open === "city"} onClick={() => tog("city")}><Ic n="city" /><span>Vizinhança</span></button>
           {ui.storeys.length > 1 && <button aria-expanded={open === "level"} onClick={() => tog("level")}><Ic n="level" /><span>Pavimentos</span></button>}

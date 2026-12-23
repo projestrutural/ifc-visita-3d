@@ -9,6 +9,7 @@ import { disciplineOf, visitShows, type Layer } from "@app/lib/visit/finishes";
 import { adrift, matched, overlap, shift, standing, type Standing } from "@app/lib/visit/align";
 import { getTour, TOUR_VERSION, type Tour, type TourModel } from "@app/lib/visit/tour-link";
 import { placeOf } from "@app/lib/visit/solar";
+import { useNotes } from "@app/useNotes";
 import workerUrl from "./convert.worker?worker&url";
 import "@app/styles.css";
 import "./page.css";
@@ -21,7 +22,7 @@ const script = async (p: string) => URL.createObjectURL(new Blob([new TextDecode
 const br = (n: number, d = 0) => n.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const secs = (ms: number) => `${br(ms / 1000, 1)} s`;
 
-interface Item { id: string; name: string; size: number; status: string; pct?: number; convert?: number; meta?: ElementMeta[]; off?: Set<number>; bad?: boolean; hints?: IfcHints; layer?: Layer; stand?: Standing; note?: string; fix?: [number, number, number]; move?: [number, number, number]; /** no 3D elements in the file */ empty?: boolean; /** so far away that it cannot belong to the scene */ far?: boolean; /** switched off for the visit only */ skip?: boolean; /** position and filters set in IFC Merger */ from?: Pick<TourModel, "placement" | "filters"> }
+interface Item { id: string; name: string; size: number; status: string; pct?: number; convert?: number; meta?: ElementMeta[]; off?: Set<number>; bad?: boolean; hints?: IfcHints; layer?: Layer; stand?: Standing; note?: string; fix?: [number, number, number]; move?: [number, number, number]; /** no 3D elements in the file */ empty?: boolean; /** so far away that it cannot belong to the scene */ far?: boolean; /** switched off for the visit only */ skip?: boolean; /** position and filters set in IFC Merger */ from?: Pick<TourModel, "placement" | "filters" | "key"> }
 const ZERO = { dx: 0, dy: 0, dz: 0, angle: 0, cx: 0, cy: 0 };
 /** Opened by the "Tour virtual" button of IFC Merger. */
 const TOUR = new URLSearchParams(location.search).get("tour");
@@ -129,19 +130,22 @@ function App() {
       const { models, ...rest } = t; root.dataset.theme = t.theme; viewer.current!.setLook("theme", t.theme === "dark", true); document.title = `${t.title} · Tour virtual`; setTour(rest);
       if (t.v > TOUR_VERSION) throw new Error("O IFC Merger foi atualizado. Recarregue esta página para receber os modelos.");
       if (t.state !== "ready") throw new Error(`O IFC Merger não conseguiu enviar os modelos${t.error ? `: ${t.error}` : ""}. Volte a ele e tente de novo.`);
-      const l = models.map((m) => ({ m, id: Math.random().toString(36).slice(2) })); setItems(l.map(({ m, id }) => ({ id, name: m.name, size: m.size, status: "Na fila", from: { placement: m.placement, filters: m.filters } })));
+      const l = models.map((m) => ({ m, id: Math.random().toString(36).slice(2) })); setItems(l.map(({ m, id }) => ({ id, name: m.name, size: m.size, status: "Na fila", from: { placement: m.placement, filters: m.filters, key: m.key } })));
       for (const [i, { m, id }] of l.entries()) {
         setWait(`Abrindo modelo ${i + 1} de ${l.length}…`); if (gone.current.has(id)) continue; patch(id, { status: "Abrindo" });
-        try { await settling.current(id, m.name, new Uint8Array(await m.frag.arrayBuffer()), m.hints, { placement: m.placement, filters: m.filters }); } catch (e) { patch(id, { status: `Não abriu: ${e instanceof Error ? e.message : e}`, bad: true }); }
+        try { await settling.current(id, m.name, new Uint8Array(await m.frag.arrayBuffer()), m.hints, { placement: m.placement, filters: m.filters, key: m.key }); } catch (e) { patch(id, { status: `Não abriu: ${e instanceof Error ? e.message : e}`, bad: true }); }
       }
       // Placed by hand or not, a model hundreds of metres over the others would be a second building in the sky.
       const up = all.current.filter((x) => x.meta && !x.empty && !x.far && x.stand); adrift(up.map((x) => x.stand!)).forEach((h, i) => { if (h === null) return; viewer.current!.setVisible(up[i]!.id, false); patch(up[i]!.id, { skip: true, note: `Está ${br(Math.abs(h), 1)} m ${h > 0 ? "acima" : "abaixo"} dos outros modelos, por isso veio desligado. Para usá-lo, acerte o DZ no IFC Merger e abra o Tour virtual de novo.` }); });
       setWait(""); setTimeout(() => { if (all.current.some((x) => x.meta && !x.empty && !x.far)) viewer.current!.fit(); /* the visitor chooses the models and starts */ else setError("Os modelos recebidos não têm elementos 3D para visitar."); }, 60);
     })().catch((e) => { setWait(""); setError(e instanceof Error ? e.message : String(e)); });
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Sketches and measures: of the merger's project, or of these files when they were opened here.
+  const files = !TOUR && items.length && items.every((x) => x.meta || x.bad) ? `arq:${items.map((x) => `${x.name}·${x.size}`).sort().join("|")}` : null;
+  const marks = useNotes({ project: tour?.project, first: tour?.sketches, store: tour ? TOUR : files, models: items.map((x) => { const p = { ...ZERO, ...x.from?.placement }, m = x.move ?? [0, 0, 0]; return { id: x.id, key: x.from?.key, name: x.name, placement: { ...p, dx: p.dx + m[0], dy: p.dy + m[1], dz: p.dz + m[2] }, shown: !!x.meta && !x.skip && !x.far && !x.empty }; }) });
   /** To the merger, which stayed open in its own tab, or to its page. */
   const onOff = (x: Item, on: boolean) => { viewer.current!.setVisible(x.id, on); patch(x.id, { skip: !on }); viewer.current!.fit(); };
-  const goBack = () => { try { if (window.opener && !window.opener.closed) { window.opener.focus(); window.close(); } } catch { /* the other tab moved on */ } setTimeout(() => { if (!window.closed) location.assign(tour!.back); }, 250); };
+  const goBack = async () => { await marks.flush(); try { if (window.opener && !window.opener.closed) { window.opener.focus(); window.close(); } } catch { /* the other tab moved on */ } setTimeout(() => { if (!window.closed) location.assign(tour!.back); }, 250); };
   const pick = (l: FileList | null) => { if (l?.length) add([...l].map((f) => ({ name: f.name, size: f.size, data: () => f.arrayBuffer() }))); };
   const sample = async () => { try { const n = ["arquitetura", "estrutura", "instalacoes"], b = await Promise.all(n.map((x) => bytesOf(`exemplo/${x}.txt`))); add(n.map((x, i) => ({ name: `exemplo_${x}.ifc`, size: b[i]!.byteLength, data: async () => b[i]!.slice(0) }))); } catch (e) { setError(String(e)); } };
 
@@ -201,7 +205,7 @@ function App() {
           {result && !tour && <table><caption>Resultado neste aparelho</caption><tbody>{rows.map((r) => <tr key={r[0]}><th scope="row">{r[0]}</th><td>{r[1]}</td><td className={`t-${r[2]}`}>{r[2]}</td></tr>)}</tbody></table>}
           <div className="t-act">
             {ready3d.length > 0 && <button className="primary" disabled={busy || !open.length} onClick={() => setVisiting(true)}>{result ? "Visitar de novo" : tour ? "Iniciar tour" : "Visitar"}</button>}
-            {tour && <button className="t-sec" onClick={goBack}>Voltar ao IFC Merger</button>}
+            {tour && <button className="t-sec" onClick={() => void goBack()}>Voltar ao IFC Merger</button>}
             {result && <button className="t-sec" onClick={() => void copy()}>{copied ? "Copiado" : "Copiar resultado"}</button>}
             {!wait && <label className={open.length ? "t-sec" : "primary t-file"} aria-disabled={!ready}>{items.length ? "Adicionar IFC" : "Abrir arquivos IFC"}<input type="file" accept=".ifc,.IFC" multiple disabled={!ready} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} /></label>}
             {!items.length && !TOUR && <button className="t-sec" disabled={!ready} onClick={() => void sample()}>Ver um exemplo</button>}
@@ -209,7 +213,7 @@ function App() {
           {text && <textarea readOnly value={text} rows={8} onFocus={(e) => e.target.select()} aria-label="Resultado para copiar" />}
           {!items.length && <p className="t-small">Os arquivos são lidos só neste aparelho e não são enviados. Arquitetura, estrutura e instalações podem vir em arquivos separados.</p>}</>}
         </section>
-        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={exit} adding={adding} /></div>}
+        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={adding} notes={marks} /></div>}
       </main>
     </div>
   );

@@ -11,7 +11,7 @@ const LOOSE = new Set<Kind>(["furniture", "ceramic", "rail", "generic"]);
 
 export class Ground {
   private solid: Block[];
-  private every: Block[];
+  every: Block[];
   private readonly trees = new Map<Block, MeshBVH>();
   private readonly ray = new THREE.Ray();
   private readonly hit = new THREE.Vector3();
@@ -57,6 +57,12 @@ export class Ground {
     return best;
   }
 
+  /** What stands under the pointer: point, face, its corners and the model it comes from. */
+  probe(origin: THREE.Vector3, dir: THREE.Vector3, far: number, among: Block[]): { point: THREE.Vector3; normal: THREE.Vector3; corners: THREE.Vector3[]; src?: string } | null {
+    this.ray.set(origin, dir); let best: { d: number; b: Block; f: { a: number; b: number; c: number; normal: THREE.Vector3 }; p: THREE.Vector3 } | null = null;
+    for (const b of among) { if (!b.box.containsPoint(origin) && (!this.ray.intersectBox(b.box, this.hit) || this.hit.distanceTo(origin) > (best?.d ?? far))) continue; const h = this.tree(b).raycastFirst(this.ray, THREE.DoubleSide, 0, best?.d ?? far); if (h?.face && h.distance <= (best?.d ?? far)) best = { d: h.distance, b, f: h.face, p: h.point.clone() }; }
+    if (!best) return null; const at = best.b.geometry.getAttribute("position"), { a, b, c } = best.f; return { point: best.p, normal: best.f.normal.clone(), corners: [a, b, c].map((i) => new THREE.Vector3().fromBufferAttribute(at, i)), ...(best.b.src ? { src: best.b.src } : {}) };
+  }
   /** Streets around the site, when the city is on. */
   outside: ((x: number, z: number) => number | null) | null = null;
   /** Height of the floor under (x, z), looking from a step above the feet down to `drop` below them. */

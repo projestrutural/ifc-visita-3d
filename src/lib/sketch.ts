@@ -3,10 +3,32 @@ import { placementOrigin, type Placement } from "./ifc-merge";
 
 /** Screen sketches (markup) anchored to 3D scene points (three.js axes, metres). View-only: never merged. */
 export type P3 = [number, number, number];
-export type SketchKind = "line" | "arrow" | "rect" | "circle" | "text" | "cloud" | "image";
+export type SketchKind = "line" | "arrow" | "rect" | "circle" | "text" | "cloud" | "image" | "measure";
 /** Camera right/up at the moment of drawing: a cloud stands in that view plane. */
 export interface Basis { right: P3; up: P3 }
-export interface Sketch { id: string; kind: SketchKind; points: P3[]; color: string; text?: string; comment?: string; basis?: Basis; plane?: CirclePlane; /** Image sketch: data URL and width/height. */ image?: string; aspect?: number; /** Element outlined by "Nuvem neste elemento" (STEP id in the owner model). */ ref?: number; /** Owner model (item id or sha256); points/basis are then in that model's local frame. */ model?: string; /** Precomputed world path (view only, never stored). */ path?: P3[] }
+export interface Sketch { id: string; kind: SketchKind; points: P3[]; color: string; text?: string; comment?: string; basis?: Basis; plane?: CirclePlane; /** Image sketch: data URL and width/height. */ image?: string; aspect?: number; /** Element outlined by "Nuvem neste elemento" (STEP id in the owner model). */ ref?: number; /** Owner model (item id or sha256); points/basis are then in that model's local frame. */ model?: string; /** Precomputed world path (view only, never stored). */ path?: P3[];
+  /** Follow-up of the comment (exported to BCF): priority, due date (YYYY-MM-DD), when it was recorded (ISO), who answers for it. */
+  priority?: Priority; due?: string; created?: string; owner?: string; ownerEmail?: string; /** Disciplines involved (the list below, or any other typed). */ disciplines?: string[]; /** Where the comment stands. */ status?: SketchStatus; /** Measure saved from the Medir tool: a closed outline (area) rather than a line. */ closed?: boolean }
+export type Priority = "Aviso" | "Importante" | "Crítico";
+export const PRIORITIES: Priority[] = ["Aviso", "Importante", "Crítico"];
+export type SketchStatus = "Verificar" | "Em análise" | "Concluído";
+export const STATUSES: SketchStatus[] = ["Verificar", "Em análise", "Concluído"];
+export const STATUS_COLOR: Record<SketchStatus, string> = { Verificar: "#f97316", "Em análise": "#8b5cf6", "Concluído": "#16a34a" };
+/** Comment filter: inside a group any value matches, across groups all must (empty group = no filter). */
+export interface SketchFilter { status?: string[]; priority?: string[]; disciplines?: string[]; owner?: string[]; late?: boolean }
+export const filterOn = (f: SketchFilter) => !!(f.status?.length || f.priority?.length || f.disciplines?.length || f.owner?.length || f.late);
+export function matchFilter(s: Sketch, f: SketchFilter): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  return (!f.status?.length || f.status.includes(s.status ?? "—"))
+    && (!f.priority?.length || f.priority.includes(s.priority ?? "—"))
+    && (!f.disciplines?.length || (s.disciplines ?? []).some((d) => f.disciplines!.includes(d)))
+    && (!f.owner?.length || f.owner.includes(s.owner?.trim() || s.ownerEmail || "—"))
+    && (!f.late || (!!s.due && s.due < today && s.status !== "Concluído"));
+}
+export const DISCIPLINES = ["Arquitetura", "Estrutura", "Hidráulica", "Elétrica", "Luminotécnico", "Sistemas", "Topografia"];
+export const PRIORITY_COLOR: Record<Priority, string> = { Aviso: "#0ea5e9", Importante: "#f59e0b", "Crítico": "#ef4444" };
+/** dd/mm/aaaa from an ISO date or a YYYY-MM-DD day. */
+export const brDate = (d: string) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); return m ? `${m[3]}/${m[2]}/${m[1]}` : d; };
 /** IFC principal plane of a circle (IFC XY = three plane normal to y). */
 export type CirclePlane = "xy" | "xz" | "yz";
 export interface CameraView { position: P3; target: P3; /** Viewport width/height and vertical fov (deg) of who sent it. */ aspect?: number; fov?: number }
@@ -21,7 +43,7 @@ export function fitAspect(v: CameraView, aspect: number, fov: number): CameraVie
   return { position: v.target.map((t, i) => t + d[i]! * k) as P3, target: v.target };
 }
 
-export const KIND_LABEL: Record<SketchKind, string> = { line: "Linha", arrow: "Seta", rect: "Retângulo", circle: "Círculo", text: "Texto", cloud: "Nuvem", image: "Imagem" };
+export const KIND_LABEL: Record<SketchKind, string> = { line: "Linha", arrow: "Seta", rect: "Retângulo", circle: "Círculo", text: "Texto", cloud: "Nuvem", image: "Imagem", measure: "Medida" };
 export const clicksNeeded = (k: SketchKind) => (k === "text" ? 1 : 2);
 export const newSketchId = () => Math.random().toString(36).slice(2, 10);
 /** Old share links have sketches without id. */
@@ -29,6 +51,10 @@ export const withIds = (l: (Omit<Sketch, "id"> & { id?: string })[]): Sketch[] =
 
 /** A finished sketch once enough clicks were collected; null while more are needed. */
 export function sketchFrom(kind: SketchKind, points: P3[], color: string, text?: string, basis?: Basis, img?: { data: string; aspect: number }): Sketch | null {
+  const s = sketchBase(kind, points, color, text, basis, img);
+  return s && { ...s, created: new Date().toISOString(), status: "Verificar" };
+}
+function sketchBase(kind: SketchKind, points: P3[], color: string, text?: string, basis?: Basis, img?: { data: string; aspect: number }): Sketch | null {
   if (points.length < clicksNeeded(kind)) return null;
   const id = newSketchId();
   if (kind === "image") return basis && img ? { id, kind, points: [points[0]!, imageCorner(points[0]!, points[1]!, basis, img.aspect)], color, basis, image: img.data, aspect: img.aspect } : null;
@@ -125,6 +151,7 @@ export function sketchPath(s: Sketch): P3[] {
   if (s.kind === "arrow" && s.basis) return arrowPoints(s.points[0]!, s.points[1]!, s.basis);
   if ((s.kind === "image" || s.kind === "rect") && s.basis) return rectPoints(s.points[0]!, s.points[1]!, s.basis);
   if (s.kind === "cloud" && s.basis) return cloudPoints(s.points[0]!, s.points[1]!, s.basis);
+  if (s.kind === "measure" && s.closed && s.points.length > 2) return [...s.points, s.points[0]!];
   return s.points;
 }
 
@@ -163,4 +190,11 @@ export function sketchInWorld(sk: Sketch, pl: Placement | undefined): Sketch {
 export function detachSketch(sk: Sketch, pl: Placement | undefined): Sketch {
   const { model: _m, path: _p, ...w } = sketchInWorld(sk, pl);
   return w;
+}
+
+/** A saved measure shows only while all of it is inside the section box (box in IFC axes, scene metres from the origin). */
+export function inSectionBox(s: Sketch, b?: { min: number[]; max: number[] } | null): boolean {
+  if (!b || s.kind !== "measure") return true;
+  const e = 0.01;
+  return sketchPath(s).every((p) => p[0] >= b.min[0]! - e && p[0] <= b.max[0]! + e && -p[2] >= b.min[1]! - e && -p[2] <= b.max[1]! + e && p[1] >= b.min[2]! - e && p[1] <= b.max[2]! + e);
 }
