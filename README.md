@@ -41,3 +41,7 @@ O formato está em `src/lib/visit/tour-link.ts`, igual a `src/lib/tour-link.ts` 
 ## Vizinhança
 
 `src/lib/visit/city.ts` mostra a cidade em volta do modelo: a cidade 3D fotorrealista do Google (pela Map Tiles API ou pelo Cesium ion, com a chave que o IFC Merger guarda no navegador) ou volumes do OpenStreetMap sobre a imagem aérea da Esri. Nada é copiado nem guardado; os créditos ficam na tela. O pacote do tour leva, em `site`, o ponto do mapa (`x`, `y`) e a altura já encaixada no IFC Merger (`zero`).
+
+## Texturas
+
+`texturas/lista.json` traz as texturas oferecidas em Acabamentos: código, nome, elementos em que aparecem e metros cobertos por uma peça. Elas vêm de [Poly Haven](https://polyhaven.com) (`ph`) e [ambientCG](https://ambientcg.com) (`acg`), ambos de uso livre (CC0). `scripts/texturas.mjs` copia os arquivos para o site quando a página é publicada no GitHub; durante a visita nada é pedido a esses sites. Uma textura que não puder ser copiada simplesmente não aparece no menu.

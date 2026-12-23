@@ -7,7 +7,8 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { disciplineOf, Finishes, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish } from "./finishes";
+import { disciplineOf, Finishes, repaint, type ConcreteFinish, type PaletteName, type SteelFinish, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish } from "./finishes";
+import { skins, weave, type Slot } from "./textures";
 import { City, saveCityKey, type CityMode, type CityPlace } from "./city";
 import { buildWorld, masses, terrain, type Block, type Door, type Mass, type VisitSource, type World } from "./world";
 import { Avatar, type PeopleFile } from "./avatar";
@@ -20,12 +21,12 @@ import type { SiteHint } from "./door-hints";
 import { drawFloor, type FloorPlan } from "./floorplan";
 
 /** Everything another screen needs to show the same scene. `p` = eyes, metres in IFC axes from the shared origin. */
-export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pitch: number; hour: number; xray: boolean; floor: FloorFinish; wall: WallFinish; ceiling?: CeilingFinish; door?: DoorFinish; /** people in the building */ crowd?: Amount; /** doors standing open */ doors?: number[]; /** structure and services in vivid colours */ vivid?: boolean; /** cut height while moving across the plan */ top?: number; /** place, day and north, for true shadows */ sun?: SunPlace; /** seen from behind the visitor, and which person */ third?: boolean; who?: string; /** in a lift: which, height of the cabin floor, doors 0 to 1, stop it goes to */ ride?: [number, number, number, number] }
+export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pitch: number; hour: number; xray: boolean; floor: FloorFinish; wall: WallFinish; ceiling?: CeilingFinish; door?: DoorFinish; /** people in the building */ crowd?: Amount; /** doors standing open */ doors?: number[]; /** structure and services in vivid colours */ vivid?: boolean; palette?: PaletteName; concrete?: ConcreteFinish; steel?: SteelFinish; skin?: Partial<Record<Slot, string>>; /** cut height while moving across the plan */ top?: number; /** place, day and north, for true shadows */ sun?: SunPlace; /** seen from behind the visitor, and which person */ third?: boolean; who?: string; /** in a lift: which, height of the cabin floor, doors 0 to 1, stop it goes to */ ride?: [number, number, number, number] }
 /** Part of the guided tour. `pass`: nothing to look at when it ends. `see`: the walls turn to glass on the way, or at the stop. `ride`: it ends in a lift. */
 interface TourLeg { p: THREE.Vector3[]; pass?: boolean; stair?: boolean; see?: "way" | "stop"; ride?: { lift: Lift; from: number; to: number } }
 /** `x`: seconds of X-ray left. `done`: no more legs will come. */
 interface Tour { legs: TourLeg[]; leg: number; at: number; turn: number; v: number; x: number; done: boolean }
-export interface VisitUi { /** finish of the doors */ leaf: DoorFinish; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "follow"; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what stands around the building. `place`: its coordinates are known; `key`: there is a key for the photorealistic city; `wait`: the opening waits for it */ city: { mode: CityMode; state: City["state"]; note: string; credit: string; place: boolean; key: boolean; wait: boolean; lift: number; free: number }; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
+export interface VisitUi { /** finish of the doors */ leaf: DoorFinish; concrete: ConcreteFinish; steel: SteelFinish; /** colours of the structure by function */ palette: PaletteName; /** photographed texture in use, by element */ skin: Partial<Record<Slot, string>>; /** one on its way */ dressing: string | null; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "follow"; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what stands around the building. `place`: its coordinates are known; `key`: there is a key for the photorealistic city; `wait`: the opening waits for it */ city: { mode: CityMode; state: City["state"]; note: string; credit: string; place: boolean; key: boolean; wait: boolean; lift: number; free: number }; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
 export interface VisitOptions { renderer: THREE.WebGLRenderer; host: HTMLElement; sources: VisitSource[]; origin: THREE.Vector3; from: { position: THREE.Vector3; target: THREE.Vector3 }; /** place and north read from the IFC */ site?: SiteHint; /** the building was put on the map in IFC Merger: the neighbourhood comes by itself */ map?: { x?: number; y?: number; zero?: number }; /** where the files of the people come from, when not from the site itself */ people?: PeopleFile; onUi: (u: VisitUi) => void; onState?: (s: VisitState) => void; start?: VisitState; following?: boolean }
 
 /** Triangles for a phone, twice as many when it says it has memory to spare. Half of them are for structure and services. */
@@ -99,7 +100,7 @@ export class Visit {
     this.sky.scale.setScalar(1200); this.sky.userData["noAO"] = true;
     this.scene.add(this.sky, this.hemi, this.sun, this.sun.target, this.lamp);
     this.sun.castShadow = true; this.sun.shadow.mapSize.setScalar(phone ? 1024 : 4096); this.sun.shadow.normalBias = 0.03; this.sun.shadow.bias = -0.0002;
-    this.ui = { phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, city: { mode: "none", state: "off", note: "", credit: "", place: false, key: false, wait: false, lift: 0, free: 3 }, ...this.firstPlace(o.site ?? {}) };
+    this.ui = { phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", concrete: "form", steel: "primer", palette: "vivid", skin: {}, dressing: null, crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, city: { mode: "none", state: "off", note: "", credit: "", place: false, key: false, wait: false, lift: 0, free: 3 }, ...this.firstPlace(o.site ?? {}) };
     this.bind(input); r.domElement.addEventListener("webglcontextrestored", this.relight); this.offs.push(() => r.domElement.removeEventListener("webglcontextrestored", this.relight));
   }
 
@@ -203,6 +204,7 @@ export class Visit {
     const w = this.world!, g = this.ground!; g.furniture(!this.ui.xray);
     if (deep) { for (const m of [this.soil, this.grass]) if (m) { this.scene.remove(m); m.geometry.dispose(); } this.soil = this.grass = null; this.pit = false; this.lawn(w); }
     if (deep) this.city?.reset();
+    if (this.ui.palette !== "vivid") for (const b of w.blocks) if ((b.kind === "concrete" || b.kind === "steel") && !b.geometry.userData["part"]) repaint(b.geometry, this.ui.palette);
     this.crowd?.reset(); this.plans.clear(); this.thinAt.x = this.shadowAt.x = this.indoorAt.x = 1e9; this.lane = null; this.dirty = 3;
     this.set({ storeys: [...w.storeys], storey: -1, dropped: w.dropped, technical: this.isTechnical(w) }); this.onStorey();
     if (this.ui.mode === "walk" && !this.ui.xray && !g.free(this.feet.x, this.feet.y, this.feet.z)) { const p = this.landing(this.feet.x, this.feet.z, this.feet.y, 3) ?? this.spot(this.feet.x, this.feet.y, this.feet.z); if (p) this.stand(p, this.yaw, this.pitch); }
@@ -494,6 +496,21 @@ export class Visit {
     g.furniture(!on); g.ghost = on; this.lane = null;
     if (!on && this.ui.mode === "walk" && !this.flight && !this.hop && !g.free(this.feet.x, this.feet.y, this.feet.z)) { const p = this.landing(this.feet.x, this.feet.z, this.feet.y, 3) ?? this.spot(this.feet.x, this.feet.y, this.feet.z); if (p) { this.move = null; this.stand(p, this.yaw, this.pitch); } } // was standing where a wall or a sofa comes back
   }
+  private readonly sewing: Partial<Record<Slot, string | null>> = {};
+  /** A photographed texture on one kind of element; null goes back to the drawn finish. False: it did not load. */
+  async wear(s: Slot, id: string | null): Promise<boolean> {
+    this.sewing[s] = id; if (!id) { this.fin.wear(s, null); const { [s]: _, ...rest } = this.ui.skin; this.set({ skin: rest, dressing: null }); delete this.sewing[s]; return true; }
+    this.set({ dressing: id }); const k = (await skins()).find((x) => x.id === id), c = k ? await weave(k).catch(() => null) : null;
+    if (this.dead || this.sewing[s] !== id) { c?.map.dispose(); c?.normal?.dispose(); return true; } delete this.sewing[s];
+    if (!c) { this.set({ dressing: null }); return false; } this.fin.wear(s, c); this.set({ skin: { ...this.ui.skin, [s]: id }, dressing: null }); return true;
+  }
+  /** One of the drawn finishes was chosen: the photographed one leaves. */
+  private bare(s: Slot) { delete this.sewing[s]; if (this.ui.skin[s]) { this.fin.wear(s, null); const { [s]: _, ...rest } = this.ui.skin; this.ui = { ...this.ui, skin: rest }; } }
+  concrete(c: ConcreteFinish) { this.bare("concrete"); this.fin.structure(c, this.ui.steel); this.set({ concrete: c }); }
+  steel(c: SteelFinish) { this.bare("steel"); this.fin.structure(this.ui.concrete, c); this.set({ steel: c }); }
+  palette(p: PaletteName) { for (const b of this.world?.blocks ?? []) if (b.kind === "concrete" || b.kind === "steel") repaint(b.geometry, p); this.set({ palette: p }); }
+  /** From the menu: the drawn finish of one element. */
+  paint(s: "floor" | "wall" | "ceiling" | "door", k: string) { this.bare(s); if (s === "door") this.leaf(k as DoorFinish); else this.finish(s === "floor" ? (k as FloorFinish) : this.ui.floor, s === "wall" ? (k as WallFinish) : this.ui.wall, s === "ceiling" ? (k as CeilingFinish) : this.ui.ceiling); }
   finish(floor: FloorFinish, wall: WallFinish, ceiling: CeilingFinish = this.ui.ceiling) { this.fin.set(floor, wall, ceiling); this.set({ floor, wall, ceiling }); this.dirty = 3; }
   leaf(door: DoorFinish) { this.fin.setDoor(door); this.set({ leaf: door }); }
   private crowd: Crowd | null = null; private crowdAt = 0; private shove = 0;
@@ -628,7 +645,7 @@ export class Visit {
   // ---- shared scene --------------------------------------------------------------------------------------------
   state(): VisitState {
     const c = this.airborne ? this.camera.position : this.head, o = this.o.origin, r = (n: number, k = 1000) => Math.round(n * k) / k;
-    return { v: 1, p: [r(c.x - o.x), r(-(c.z - o.z)), r(c.y - o.y)], yaw: r(wrap(this.yaw)), pitch: r(this.pitch), hour: this.ui.hour, xray: this.ui.xray, floor: this.ui.floor, wall: this.ui.wall, ceiling: this.ui.ceiling, ...(this.ui.leaf !== "veneer" ? { door: this.ui.leaf } : {}), ...(this.ui.crowd !== "none" ? { crowd: this.ui.crowd } : {}), vivid: this.ui.vivid, ...(this.ui.third ? { third: true, who: this.ui.who } : {}), ...(this.ride ? { ride: [this.lifts.indexOf(this.ride.lift), r(this.ride.y - o.y), r(this.ride.step === "go" ? 0 : (this.ride.step === "open" || this.ride.step === "out" ? this.ride.to : this.ride.from).door.open, 100), this.ride.lift.stops.indexOf(this.ride.to)] as [number, number, number, number] } : {}), sun: this.ui.sun, ...(this.hop ? { top: r(this.fin.lens.uT.value - o.y) } : {}), doors: this.world?.doors.flatMap((d, i) => (d.hold || d.auto ? [i] : [])) ?? [] };
+    return { v: 1, p: [r(c.x - o.x), r(-(c.z - o.z)), r(c.y - o.y)], yaw: r(wrap(this.yaw)), pitch: r(this.pitch), hour: this.ui.hour, xray: this.ui.xray, floor: this.ui.floor, wall: this.ui.wall, ceiling: this.ui.ceiling, ...(this.ui.leaf !== "veneer" ? { door: this.ui.leaf } : {}), ...(this.ui.crowd !== "none" ? { crowd: this.ui.crowd } : {}), vivid: this.ui.vivid, palette: this.ui.palette, concrete: this.ui.concrete, steel: this.ui.steel, ...(Object.keys(this.ui.skin).length ? { skin: this.ui.skin } : {}), ...(this.ui.third ? { third: true, who: this.ui.who } : {}), ...(this.ride ? { ride: [this.lifts.indexOf(this.ride.lift), r(this.ride.y - o.y), r(this.ride.step === "go" ? 0 : (this.ride.step === "open" || this.ride.step === "out" ? this.ride.to : this.ride.from).door.open, 100), this.ride.lift.stops.indexOf(this.ride.to)] as [number, number, number, number] } : {}), sun: this.ui.sun, ...(this.hop ? { top: r(this.fin.lens.uT.value - o.y) } : {}), doors: this.world?.doors.flatMap((d, i) => (d.hold || d.auto ? [i] : [])) ?? [] };
   }
   /** Live presentation: show the presenter's scene (null = walk on alone from here). */
   follow(s: VisitState | null) {
@@ -646,6 +663,9 @@ export class Visit {
     if ((s.crowd ?? "none") !== (this.crowd?.amount ?? "none") && this.crowdWant !== (s.crowd ?? "none")) { this.crowdWant = s.crowd ?? "none"; void this.people(this.crowdWant); }
     if (s.xray !== this.ui.xray) this.xray(s.xray);
     if (!!s.vivid !== this.ui.vivid) this.vivid(!!s.vivid);
+    if ((s.palette ?? "vivid") !== this.ui.palette) this.palette(s.palette ?? "vivid");
+    if ((s.concrete ?? "form") !== this.ui.concrete || (s.steel ?? "primer") !== this.ui.steel) { this.fin.structure(s.concrete ?? "form", s.steel ?? "primer"); this.set({ concrete: s.concrete ?? "form", steel: s.steel ?? "primer" }); }
+    for (const k of new Set([...Object.keys(s.skin ?? {}), ...Object.keys(this.ui.skin)]) as Set<Slot>) if (s.skin?.[k] !== this.ui.skin[k] && this.sewing[k] !== (s.skin?.[k] ?? null)) void this.wear(k, s.skin?.[k] ?? null);
     if (s.third && s.who && s.who !== this.ui.who) { this.set({ who: personOf(s.who).id }); void this.avatar?.wear(this.ui.who); }
     if (!!s.third !== this.ui.third) this.behind(!!s.third);
     this.dirty = 3;

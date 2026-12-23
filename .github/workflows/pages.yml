@@ -19,6 +19,14 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      # Textures come once from Poly Haven and ambientCG (CC0) and are kept until the list changes.
+      - uses: actions/cache@v4
+        with:
+          path: public/texturas
+          key: texturas-${{ hashFiles('texturas/lista.json', 'scripts/texturas.mjs') }}
+          restore-keys: texturas-
+      - run: node scripts/texturas.mjs
+        continue-on-error: true
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

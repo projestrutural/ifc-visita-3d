@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { Visit, VisitUi } from "./lib/visit/visit";
 import SunPanel from "./SunPanel";
 import CityPanel from "./CityPanel";
+import FinishPanel from "./FinishPanel";
 import Minimap from "./Minimap";
 import { PEOPLE } from "./lib/visit/people";
 import faces from "./lib/visit/people/people.webp?inline";
 import { AMOUNTS, type Amount } from "./lib/visit/crowd";
-import { CEILINGS, DOORS, FLOORS, WALLS, type CeilingFinish, type DoorFinish, type FloorFinish, type WallFinish } from "./lib/visit/finishes";
 
 const P: Record<string, string> = {
   guide: "M5 19c0-6 14-4 14-10a4 4 0 0 0-8 0M5 19a1.5 1.5 0 1 0 0 .01M15 9a4 4 0 0 1 4-4", xray: "M4 4h16v16H4zM4 10h16M10 10v10M10 15h10", paint: "M4 5h13v5H4zM17 7h3v5h-9v3M9.5 15h3v5h-3z",
@@ -21,7 +21,6 @@ const Ic = ({ n }: { n: keyof typeof P }) => <svg viewBox="0 0 24 24" width="20"
 export interface Adding { pick: (files: FileList) => void; /** models of the visit; one alone cannot leave */ models: { id: string; name: string; info: string; fixed?: boolean }[]; remove: (id: string) => void; /** what is being prepared now */ status: string | null; /** a decision that only the visitor can take */ ask?: { text: string; yes: string; onYes: () => void; no: string; onNo: () => void } | null }
 export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; adding?: Adding }) {
   const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | "city" | null>(null);
-  const [part, setPart] = useState<"floor" | "wall" | "ceiling" | "door" | "more">("floor");
   const [lost, setLost] = useState(false);
   const [hint, setHint] = useState(true);
   const [keys, setKeys] = useState<"on" | "fading" | "gone">("on");
@@ -76,21 +75,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
       {ready && touch && !follow && !open && ui.mode !== "enter" && <><Stick label="Andar" icon="walk" onMove={(x, y) => visit?.stick(x, y)} /><Stick right label="Olhar" icon="eye" onMove={(x, y) => visit?.gaze(x, y)} /></>}
       {ready && ui.look === "lock" && <i className="v-dot" aria-hidden="true" />}
 
-      {ready && !follow && open === "paint" && (
-        <div className="v-pop v-paint">
-          <div className="v-tabs" role="tablist">{([["floor", "Piso"], ["wall", "Paredes"], ["ceiling", "Teto"], ["door", "Portas"], ["more", "Mais"]] as const).map(([k, l]) => <button key={k} role="tab" aria-selected={part === k} className={part === k ? "on" : ""} onClick={() => setPart(k)}>{l}</button>)}</div>
-          {part === "floor" && <div className="v-opts">{(Object.keys(FLOORS) as FloorFinish[]).map((k) => <button key={k} className={ui.floor === k ? "on" : ""} onClick={() => visit?.finish(k, ui.wall)}><i style={{ background: FLOORS[k].dot }} />{FLOORS[k].label}</button>)}</div>}
-          {part === "wall" && <div className="v-opts">{(Object.keys(WALLS) as WallFinish[]).map((k) => <button key={k} className={ui.wall === k ? "on" : ""} onClick={() => visit?.finish(ui.floor, k)}><i style={{ background: WALLS[k].dot }} />{WALLS[k].label}</button>)}</div>}
-          {part === "ceiling" && <div className="v-opts">{(Object.keys(CEILINGS) as CeilingFinish[]).map((k) => <button key={k} className={ui.ceiling === k ? "on" : ""} onClick={() => visit?.finish(ui.floor, ui.wall, k)}><i style={{ background: CEILINGS[k].dot }} />{CEILINGS[k].label}</button>)}</div>}
-          {part === "door" && <div className="v-opts">{(Object.keys(DOORS) as DoorFinish[]).map((k) => <button key={k} className={ui.leaf === k ? "on" : ""} onClick={() => visit?.leaf(k)}><i style={{ background: DOORS[k].dot }} />{DOORS[k].label}</button>)}</div>}
-          {part === "more" && <>
-            {ui.technical && <><span className="v-cap">Estrutura e instalações</span>
-            <div className="v-opts"><button className={ui.vivid ? "" : "on"} onClick={() => visit?.vivid(false)}>Concreto e aço</button><button className={ui.vivid ? "on" : ""} onClick={() => visit?.vivid(true)}>Cores vivas</button></div></>}
-            <span className="v-cap">Balanço ao caminhar</span>
-            <div className="v-opts"><button className={ui.sway ? "on" : ""} onClick={() => visit?.balance(true)}>Ligado</button><button className={ui.sway ? "" : "on"} onClick={() => visit?.balance(false)}>Desligado</button></div>
-          </>}
-        </div>
-      )}
+      {ready && !follow && open === "paint" && <FinishPanel visit={visit!} ui={ui} />}
       {ready && !follow && open === "who" && (
         <div className="v-pop v-who">
           <div className="v-tabs"><button className={ui.third ? "" : "on"} onClick={() => { visit?.behind(false); setOpen(null); }}>Ver pelos olhos</button><button className={ui.third ? "on" : ""} onClick={() => visit?.behind(true)}>Ver o personagem</button></div>

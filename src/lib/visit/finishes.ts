@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import type { ElementMeta } from "../ifc-categories";
 import { concreteMaps } from "./concrete";
+import type { Cloth, Slot } from "./textures";
 
 export type Kind =
   | "wall" | "floor" | "ceiling" | "archConcrete" | "door" | "frame" | "rail" | "glass" | "roof" | "sheet" | "clay" | "furniture" | "ceramic" | "generic" | "site" | "trim"
@@ -39,6 +40,30 @@ export const DOORS: Record<DoorFinish, Finish & { metal?: number }> = {
   steel: { label: "Aço escovado", dot: "#a9b1b8", tex: "brushed", gloss: 0.34, metal: 0.8 }, slats: { label: "Ripado de madeira", dot: "#8f6a48", tex: "slats", gloss: 0.6 },
 };
 
+export type ConcreteFinish = "form" | "light" | "dark" | "warm" | "white"; export type SteelFinish = "primer" | "galvanized" | "white" | "black" | "graphite" | "oxide" | "corten" | "blue" | "yellow";
+export const CONCRETES: Record<ConcreteFinish, Finish> = {
+  form: { label: "Aparente", dot: "#a3a19c" }, light: { label: "Claro", dot: "#c9c8c4", color: "#ffffff" }, dark: { label: "Escuro", dot: "#73726f", color: "#a5a5a5" }, warm: { label: "Pigmentado", dot: "#b08a6c", color: "#e0b494" }, white: { label: "Pintado de branco", dot: "#f1f0ed", tex: "plaster", color: "#f1f0ed", gloss: 0.8 },
+};
+export const STEELS: Record<SteelFinish, Finish & { metal?: number }> = {
+  primer: { label: "Escovado", dot: "#8494a3", tex: "steel", gloss: 0.38, metal: 0.75 }, galvanized: { label: "Galvanizado", dot: "#b9c0c5", tex: "brushed", gloss: 0.42, metal: 0.7 }, white: { label: "Pintado de branco", dot: "#eeeeec", color: "#eeeeec", gloss: 0.45 }, black: { label: "Preto fosco", dot: "#25272a", color: "#25272a", gloss: 0.7 },
+  graphite: { label: "Grafite", dot: "#4b5056", color: "#4b5056", gloss: 0.5 }, oxide: { label: "Zarcão", dot: "#a2442f", color: "#a2442f", gloss: 0.75 }, corten: { label: "Corten", dot: "#8a4b2a", tex: "cement", color: "#a65a34", gloss: 0.95 }, blue: { label: "Azul", dot: "#2f5f94", color: "#2f5f94", gloss: 0.45 }, yellow: { label: "Amarelo", dot: "#e2ab1e", color: "#e2ab1e", gloss: 0.45 },
+};
+/** Parts of the structure, in the order of the colours of a palette. */
+export const PARTS = ["Pilares", "Vigas", "Lajes", "Fundações", "Escadas", "Paredes", "Outros"] as const;
+export type PaletteName = "vivid" | "safe" | "neon" | "warm" | "cool" | "pastel" | "earth" | "greens" | "greys" | "focus";
+export const PALETTES: Record<PaletteName, { label: string; c: readonly string[] }> = {
+  vivid: { label: "Vivas", c: ["#ee2b36", "#ff8a14", "#ffd21f", "#8b3df0", "#12c9a4", "#ff4fa0", "#2aa6ff"] },
+  safe: { label: "Seguras para daltônicos", c: ["#d55e00", "#e69f00", "#f0e442", "#0072b2", "#009e73", "#cc79a7", "#56b4e9"] },
+  neon: { label: "Neon", c: ["#ff1744", "#ffea00", "#00e5ff", "#d500f9", "#76ff03", "#ff4081", "#ff9100"] },
+  warm: { label: "Quentes", c: ["#b3121d", "#ef5b1c", "#ffc247", "#6d1b3b", "#ff8f6b", "#d93a6a", "#ffe08a"] },
+  cool: { label: "Frias", c: ["#1238a8", "#1f8fe0", "#9bdcf5", "#4a2a9c", "#14b8a6", "#7c86f0", "#c3cfe8"] },
+  pastel: { label: "Pastel", c: ["#f2a3a3", "#f7c59f", "#f8e9a1", "#c3b1e1", "#a8dcc5", "#f3b6d3", "#a9cdec"] },
+  earth: { label: "Terrosas", c: ["#8f3b22", "#c97b3d", "#e3c08a", "#54382a", "#7c8c4e", "#b26a55", "#cdbba5"] },
+  greens: { label: "Verdes", c: ["#0b5d3b", "#38a169", "#c2e59c", "#2b3f2f", "#8fce3f", "#4f9d8f", "#dcebc9"] },
+  greys: { label: "Tons de cinza", c: ["#3b3f44", "#6f757b", "#d3d6d8", "#23262a", "#9aa0a5", "#858b90", "#b8bcc0"] },
+  focus: { label: "Pilares em destaque", c: ["#ee2b36", "#8f979e", "#d9dcde", "#5b636b", "#b4babf", "#a2a9af", "#c8ccd0"] },
+};
+
 export const layerOf = (k: Kind): Layer => (k === "mep" ? "mep" : k === "concrete" || k === "steel" ? "struct" : "arch");
 /** Kinds drawn with the element's own IFC colour (per vertex). */
 export const COLOURED = new Set<Kind>(["furniture", "generic", "mep"]);
@@ -47,6 +72,12 @@ export function vividOf(m: ElementMeta, kind: Kind): string {
   const t = m.type, n = `${m.name ?? ""} ${m.family} ${m.type}`.toLowerCase();
   if (kind === "mep") return /inc[êe]ndio|hidrante|sprinkler|fire/.test(n) ? "#ff1f3d" : /esgoto|pluvial|ventila[çc][ãa]o san|dreno|waste/.test(n) ? "#a85a14" : /\bg[áa]s\b|glp/.test(n) ? "#ffe100" : /quente/.test(n) ? "#ff5a2a" : /DUCT|AIRTERMINAL|FAN|COIL|UNITARY|CHILLER/.test(t) ? "#00c8d2" : /CABLE|ELECTRIC|OUTLET|SWITCH|JUNCTION|DISTRIBUTIONBOARD|PROTECTIVE|LIGHT/.test(t) || /eletrod|eletrocalha|el[ée]tric/.test(n) ? "#ffa800" : /PIPE|VALVE|PUMP|TANK|FLOW/.test(t) ? "#1668ff" : "#35d873";
   return /COLUMN/.test(t) || /pilar/.test(n) ? "#ee2b36" : /FOOTING|PILE/.test(t) || /bloco|sapata|estaca|funda/.test(n) ? "#8b3df0" : /BEAM/.test(t) || /\bviga/.test(n) ? "#ff8a14" : /SLAB/.test(t) || /\blaje/.test(n) ? "#ffd21f" : /STAIR|RAMP/.test(t) ? "#12c9a4" : /WALL/.test(t) ? "#ff4fa0" : "#2aa6ff";
+}
+/** Gives the vivid colours of a block another palette. The part each point belongs to is read once, from the original colours. */
+export function repaint(g: THREE.BufferGeometry, name: PaletteName) {
+  const v = g.userData["vivid"] as THREE.BufferAttribute | undefined; if (!v) return; const a = v.array as Uint8Array, rgb = (l: readonly string[]) => l.map((x) => new THREE.Color(x).toArray().map((q) => Math.round(q * 255)));
+  let part = g.userData["part"] as Uint8Array | undefined; if (!part) { const base = new Map(rgb(PALETTES.vivid.c).map((c, i) => [(c[0]! << 16) | (c[1]! << 8) | c[2]!, i])); part = new Uint8Array(v.count); for (let i = 0; i < v.count; i++) part[i] = base.get((a[i * 3]! << 16) | (a[i * 3 + 1]! << 8) | a[i * 3 + 2]!) ?? 6; g.userData["part"] = part; }
+  const c = rgb(PALETTES[name].c); for (let i = 0; i < v.count; i++) a.set(c[part[i]!]!, i * 3); v.needsUpdate = true;
 }
 /** Kinds the visitor cannot walk through. Doors open by themselves, pipes and ducts are ignored. */
 export const SOLID = new Set<Kind>(["wall", "floor", "ceiling", "archConcrete", "frame", "rail", "glass", "roof", "sheet", "clay", "furniture", "ceramic", "generic", "site", "concrete", "steel"]);
@@ -211,7 +242,9 @@ export class Finishes {
   readonly veil = new Map<Kind, THREE.MeshStandardMaterial>();
   readonly mats: Record<Kind, THREE.MeshStandardMaterial>;
   readonly ground: THREE.MeshStandardMaterial;
-  floor: FloorFinish = "porcelain";
+  floor: FloorFinish = "porcelain"; concrete: ConcreteFinish = "form"; steel: SteelFinish = "primer"; private bright = false;
+  /** Photographed textures in use; they win over the drawn finishes. */
+  private readonly worn: Partial<Record<Slot, Cloth>> = {};
   wall: WallFinish = "white"; ceiling: CeilingFinish = "plaster"; door: DoorFinish = "veneer";
   /** What a horizontal face shows when seen from the other side: from below it is always ceiling, however the file drew it. */
   private readonly under = { cMap: { value: null as THREE.Texture | null }, cCol: { value: new THREE.Color() }, cRep: { value: 1 }, cRough: { value: 1 } };
@@ -237,7 +270,7 @@ export class Finishes {
         sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vLens;").replace("#include <project_vertex>", "#include <project_vertex>\nvLens = (modelMatrix * vec4(transformed, 1.0)).xyz;");
         sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vLens; uniform vec3 uC; uniform float uR; uniform float uT;").replace("#include <color_fragment>", `#include <color_fragment>\nif (vLens.y > uT) discard;\n${poche ? "if (uT < 1.0e8 && !gl_FrontFacing) diffuseColor.rgb = vec3(0.035, 0.04, 0.05);\n" : ""}float lens = distance(vLens, uC);\n${floor ? "bool below = cameraPosition.y < vLens.y; if (below) diffuseColor.rgb = texture2D(cMap, vMapUv * cRep).rgb * cCol;\n" : ""}${body}`);
         // A surface is lit from the side it is seen, however the file drew it.
-        sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nif (dot(normal, vViewPosition) < 0.0) normal = -normal;");
+        sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${floor ? "if (below) normal = nonPerturbedNormal;\n" : ""}if (dot(normal, vViewPosition) < 0.0) normal = -normal;`);
         if (floor) sh.fragmentShader = sh.fragmentShader.replace("uniform float uT;", "uniform float uT; uniform sampler2D cMap; uniform vec3 cCol; uniform float cRep; uniform float cRough;").replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nif (below) roughnessFactor = cRough;");
         // Ceilings get the light that floors and walls send back up, which is not computed otherwise.
         if (floor || ceiling) sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${floor ? "if (below) " : ""}totalEmissiveRadiance += diffuseColor.rgb * vec3(0.13, 0.15, 0.19);`);
@@ -260,16 +293,44 @@ export class Finishes {
     if (!t) { const [x, m] = TEX[k](); x.repeat.set(1 / m, 1 / m); t = x; this.cache.set(k, t); }
     return t;
   }
-  setDoor(door: DoorFinish) { this.door = door; const f = DOORS[door], m = this.mats.door; m.map = this.tex(f.tex ?? "plaster"); m.color.set(f.color ?? "#ffffff"); m.roughness = f.gloss ?? 0.5; m.metalness = f.metal ?? 0; m.needsUpdate = true; }
+  setDoor(door: DoorFinish = this.door) { this.door = door; const f = DOORS[door], m = this.mats.door; m.map = this.tex(f.tex ?? "plaster"); m.color.set(f.color ?? "#ffffff"); m.roughness = f.gloss ?? 0.5; m.metalness = f.metal ?? 0; m.normalMap = null; m.needsUpdate = true; this.dress("door"); }
   set(floor: FloorFinish, wall: WallFinish, ceiling: CeilingFinish) {
     this.floor = floor; this.wall = wall; this.ceiling = ceiling;
-    const put = (k: "floor" | "wall" | "ceiling", f: Finish, rough: number) => { for (const m of [this.mats[k], this.veil.get(k)]) if (m) { m.map = this.tex(f.tex ?? "plaster"); m.color.set(f.color ?? "#ffffff"); m.roughness = f.gloss ?? rough; m.needsUpdate = true; } };
+    const put = (k: "floor" | "wall" | "ceiling", f: Finish, rough: number) => { for (const m of [this.mats[k], this.veil.get(k)]) if (m) { m.map = this.tex(f.tex ?? "plaster"); m.color.set(f.color ?? "#ffffff"); m.roughness = f.gloss ?? rough; m.normalMap = null; m.needsUpdate = true; } this.dress(k); };
     put("floor", FLOORS[floor], 0.5); put("wall", WALLS[wall], 0.94); put("ceiling", CEILINGS[ceiling], 0.97);
     const c = this.mats.ceiling, u = this.under; u.cMap.value = c.map; u.cCol.value.copy(c.color); u.cRough.value = c.roughness; u.cRep.value = c.map!.repeat.x / this.mats.floor.map!.repeat.x;
   }
+  private at(s: Slot): THREE.MeshStandardMaterial[] {
+    const k: Record<Slot, Kind[]> = { floor: ["floor"], wall: ["wall"], ceiling: ["ceiling"], door: ["door"], concrete: ["concrete", "archConcrete"], steel: ["steel"], roof: ["roof", "sheet", "clay"], ground: ["site"] };
+    return [...k[s].flatMap((x) => [this.mats[x], this.veil.get(x)]).filter((x): x is THREE.MeshStandardMaterial => !!x), ...(s === "ground" ? [this.ground] : [])];
+  }
+  private dress(s: Slot) {
+    const c = this.worn[s]; if (!c) return;
+    for (const m of this.at(s)) { if (this.bright && (m === this.mats.concrete || m === this.mats.steel)) continue; m.map = c.map; m.bumpMap = null; m.normalMap = c.normal; m.normalScale.setScalar(s === "ground" ? 0.8 : 1); m.color.set("#ffffff"); m.roughness = Math.max(0.12, c.skin.brilho ?? 0.6); m.metalness = c.skin.metal ?? 0; m.needsUpdate = true; }
+  }
+  /** Puts a photographed texture on, or takes it off (null). */
+  wear(s: Slot, c: Cloth | null) {
+    const old = this.worn[s]; if (c) this.worn[s] = c; else delete this.worn[s];
+    if (s === "door") this.setDoor(); else if (s === "floor" || s === "wall" || s === "ceiling") this.set(this.floor, this.wall, this.ceiling); else if (s === "concrete" || s === "steel") this.structure(); else this.outside(s);
+    if (old && old !== c) { old.map.dispose(); old.normal?.dispose(); }
+  }
+  private outside(s: "roof" | "ground") {
+    if (this.worn[s]) { this.dress(s); return; }
+    for (const m of this.at(s)) m.normalMap = null;
+    const put = (k: Kind, p: Partial<THREE.MeshStandardMaterial>, col = "#ffffff") => { for (const m of [this.mats[k], this.veil.get(k)]) if (m) { Object.assign(m, p); m.color.set(col); m.needsUpdate = true; } };
+    if (s === "ground") { put("site", { map: this.tex("grass"), roughness: 1, metalness: 0 }); Object.assign(this.ground, { map: this.tex("grass"), roughness: 1, metalness: 0, needsUpdate: true }); }
+    else { put("roof", { map: null, roughness: 0.9, metalness: 0 }, "#8d8a85"); put("sheet", { map: this.tex("sheet"), metalness: 0.35, roughness: 0.42 }); put("clay", { map: this.tex("clay"), metalness: 0, roughness: 0.88 }); }
+  }
+  /** Concrete and steel as they are, or painted by function. */
+  structure(concrete: ConcreteFinish = this.concrete, steel: SteelFinish = this.steel) {
+    this.concrete = concrete; this.steel = steel; const c = CONCRETES[concrete], s = STEELS[steel];
+    for (const m of [this.mats.concrete, ...this.at("concrete")]) { const on = this.bright && m === this.mats.concrete; m.map = on ? null : c.tex ? this.tex(c.tex) : this.cast.map; m.bumpMap = on || c.tex ? null : this.cast.bump; m.normalMap = null; m.color.set(on ? "#ffffff" : c.color ?? "#ffffff"); m.vertexColors = on; m.roughness = on ? 0.6 : c.gloss ?? 0.86; m.metalness = 0; m.needsUpdate = true; }
+    const m = this.mats.steel, on = this.bright; m.map = on ? null : this.tex(s.tex ?? "plaster"); m.normalMap = null; m.color.set(on ? "#ffffff" : s.color ?? "#ffffff"); m.vertexColors = on; m.roughness = on ? 0.6 : s.gloss ?? 0.5; m.metalness = on ? 0 : s.metal ?? 0.1; m.needsUpdate = true;
+    this.dress("concrete"); this.dress("steel");
+  }
   /** Structure in flat vivid colours (per vertex) instead of concrete and steel. Pipes and ducts swap their colours in the scene. */
   vivid(on: boolean) {
-    for (const k of ["concrete", "steel"] as const) { const m = this.mats[k]; m.map = on ? null : k === "steel" ? this.tex(k) : this.cast.map; m.bumpMap = on || k === "steel" ? null : this.cast.bump; m.vertexColors = on; m.metalness = on ? 0 : k === "steel" ? 0.75 : 0; m.roughness = on ? 0.6 : k === "steel" ? 0.38 : 0.86; m.needsUpdate = true; }
+    this.bright = on; this.structure();
     this.mats.mep.roughness = on ? 0.6 : 0.45; this.mats.mep.metalness = on ? 0 : 0.15;
   }
   /** 0 = finished building, 1 = lens fully open; `eye` and `ahead` put it right in front of the visitor. */
@@ -277,5 +338,5 @@ export class Finishes {
     this.lens.uR.value = 5 * k; this.lens.uC.value.copy(eye).addScaledVector(ahead, 3.4); // reaches a little over 8 m ahead
     this.mats.mep.emissive.set("#ffffff"); this.mats.mep.emissiveIntensity = 0.06 * k;
   }
-  dispose() { for (const m of [...Object.values(this.mats), ...this.veil.values(), this.ground]) m.dispose(); for (const t of [...this.cache.values(), this.cast.map, this.cast.bump]) t.dispose(); }
+  dispose() { for (const c of Object.values(this.worn)) { c.map.dispose(); c.normal?.dispose(); } for (const m of [...Object.values(this.mats), ...this.veil.values(), this.ground]) m.dispose(); for (const t of [...this.cache.values(), this.cast.map, this.cast.bump]) t.dispose(); }
 }
