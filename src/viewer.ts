@@ -845,7 +845,7 @@ export class Viewer {
     for (const [, m] of this.fragments.models.list) if (m.object.visible) { m.object.updateMatrixWorld(true); box.union(m.box); }
     if (box.isEmpty()) return;
     const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
-    const d = r / Math.sin((this.camera.fov * Math.PI) / 360);
+    const v = (this.camera.fov * Math.PI) / 360, d = r / Math.sin(Math.min(v, Math.atan(Math.tan(v) * this.camera.aspect))); // an upright phone sees less to the sides
     this.camera.position.copy(c).add(new THREE.Vector3(0.7, 0.55, 0.7).normalize().multiplyScalar(d));
     this.camera.updateProjectionMatrix();
     this.controls.target.copy(c);
