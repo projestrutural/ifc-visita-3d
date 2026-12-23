@@ -481,8 +481,8 @@ export class Visit {
   }
   private readonly spin = { x: 0, y: 0 };
   private turnEyes(dt: number) {
-    const k = Math.hypot(this.eyes.x, this.eyes.y) > 0.97 ? 1 : 0, s = this.spin, on = damp(k ? 2.2 : 9, dt); // up to 37 degrees a second, gathered gradually
-    s.x += (this.eyes.x * k * 0.65 - s.x) * on; s.y += (this.eyes.y * k * 0.36 - s.y) * on; if (!k && Math.hypot(s.x, s.y) < 0.004) s.x = s.y = 0;
+    const k = Math.hypot(this.eyes.x, this.eyes.y) > 0.97 ? 1 : 0, s = this.spin, on = damp(k ? 3 : 9, dt); // up to 86 degrees a second, gathered gradually
+    s.x += (this.eyes.x * k * 1.5 - s.x) * on; s.y += (this.eyes.y * k * 0.75 - s.y) * on; if (!k && Math.hypot(s.x, s.y) < 0.004) s.x = s.y = 0;
     const x = s.x + this.edge * 1.9, y = s.y; if (!x && !y) return;
     this.wantYaw -= x * dt; this.wantPitch = Math.max(-1.35, Math.min(1.35, this.wantPitch - y * dt));
     this.lane = null; this.laneAt.x = 1e9; this.laneOff = performance.now() + 700; this.dirty = 3;
