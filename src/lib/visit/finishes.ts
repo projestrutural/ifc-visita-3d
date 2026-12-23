@@ -62,7 +62,7 @@ export const SHOW_ANYWAY = new Set(["IFCFURNITURE", "IFCFURNISHINGELEMENT", "IFC
 export function disciplineOf(meta: ElementMeta[], name = ""): Layer {
   const n = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   if (/estrut|struct|concreto|fundac|\btqs\b|eberick|(^|[-_ .])(est|str)([-_ .\d]|$)/i.test(n)) return "struct";
-  if (/hidr|sanit|eletr|mecanic|hvac|climat|incend|instala|esgoto|(^|[-_ .])(mep|inst|hid|ele|avac|spda|gas)([-_ .\d]|$)/i.test(n)) return "mep";
+  if (/hidr|sanit|eletr|mecanic|hvac|climat|incend|instala|esgoto|(^|[-_ .])(mep|inst?|hid|ele|avac|spda|inc|gas)([-_ .\d]|$)/i.test(n)) return "mep";
   if (/arquit|archit|(^|[-_ .])(arq|arc)([-_ .\d]|$)/i.test(n)) return "arch";
   let mep = 0, open = 0, st = 0;
   for (const m of meta) { if (MEP.test(m.type)) mep++; else if (/DOOR|WINDOW|COVERING|FURNI|CURTAIN/.test(m.type)) open++; else if (STRUCT.test(m.type)) st++; }

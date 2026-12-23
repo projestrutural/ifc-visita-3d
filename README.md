@@ -33,3 +33,7 @@ Os caminhos em `src/` são os mesmos do aplicativo principal; a visita partiu do
 
 ## Créditos
 Personagens: Microsoft Rocketbox, licença MIT, Copyright (c) 2020 Microsoft (ver `THIRD_PARTY.md`). https://github.com/microsoft/Microsoft-Rocketbox
+
+## Tour virtual (ligação com o IFC Merger)
+O botão **Tour virtual** do [IFC Merger · Fragments](https://github.com/projestrutural/ifc-merger-fragments) abre esta página com `?tour=<id>`. Os modelos já convertidos vêm pelo armazenamento do navegador (IndexedDB `ifc-tour`), porque os dois aplicativos ficam no mesmo endereço (`projestrutural.github.io`). Nada passa pela internet.
+O formato está em `src/lib/visit/tour-link.ts`, igual a `src/lib/tour-link.ts` do IFC Merger: mude os dois juntos. Sem `?tour`, a página abre arquivos IFC sozinha.
