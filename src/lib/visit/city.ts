@@ -113,22 +113,31 @@ export class City {
   }
 
   // ---- photorealistic city -------------------------------------------------------------------------------------
-  private stream(p: CityPlace) {
-    const k = cityKeys(); if (!k.google && !k.ion) { this.fail("Falta a chave para a cidade fotorrealista."); return; }
+  private readonly refused: string[] = [];
+  /** Cesium first, as in IFC Merger: the Google key kept there is often good for the flat map only. What one refuses, the other may give. */
+  private stream(p: CityPlace, turn = 0) {
+    const k = cityKeys(), ways = (["ion", "google"] as const).filter((w) => k[w]), way = ways[turn]; if (!turn) this.refused.length = 0; if (!way) { this.fail("Falta a chave para a cidade fotorrealista."); return; }
     const t = (this.tiles = new TilesRenderer()), phone = this.o.phone, job = this.job;
-    t.registerPlugin(k.google ? new GoogleCloudAuthPlugin({ apiToken: k.google, autoRefreshToken: true, useRecommendedSettings: false }) : new CesiumIonAuthPlugin({ apiToken: k.ion, assetId: GOOGLE_ON_ION, autoRefreshToken: true, useRecommendedSettings: false }));
+    t.registerPlugin(way === "google" ? new GoogleCloudAuthPlugin({ apiToken: k.google, autoRefreshToken: true, useRecommendedSettings: false }) : new CesiumIonAuthPlugin({ apiToken: k.ion, assetId: GOOGLE_ON_ION, autoRefreshToken: true, useRecommendedSettings: false }));
     this.draco = new DRACOLoader().setDecoderPath(new URL("draco/", document.baseURI).href); t.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: this.draco, autoDispose: false })); t.registerPlugin(new UnloadTilesPlugin() as never);
     t.errorTarget = phone ? 24 : 14; t.lruCache.minSize = phone ? 200 : 700; t.lruCache.maxSize = phone ? 350 : 1100; t.lruCache.minBytesSize = (phone ? 60 : 250) * MB; t.lruCache.maxBytesSize = (phone ? 100 : 380) * MB;
     if (p.zero !== undefined) { this.fitY = this.o.origin.y + p.zero; this.probe = this.o.world.box.max.y; }
     t.setCamera(this.o.camera); t.group.matrixAutoUpdate = false; t.ellipsoid.getEastNorthUpFrame(p.lat * D, p.lon * D, 0, this.frame); this.frame.invert(); t.group.visible = false;
     t.addEventListener("load-model", (e) => { (e as unknown as { scene: THREE.Object3D }).scene.traverse((x) => { x.userData["noAO"] = true; const m = (x as THREE.Mesh).material; if (m) for (const q of [m].flat()) { this.open(q, "photo"); x.userData["ge"] = (e as unknown as { tile?: { geometricError?: number } }).tile?.geometricError ?? 0; } }); this.heights.clear(); this.o.changed(); });
     t.addEventListener("needs-render", () => this.o.changed()); t.addEventListener("tiles-load-end", () => { this.credits(); this.o.changed(); });
-    t.addEventListener("load-error", (e) => { if (job !== this.job || this.state !== "loading") return; const m = String((e as unknown as { error?: Error }).error?.message ?? ""), code = /status (4\d\d)/.exec(m)?.[1]; this.fail(code ? `${k.google ? "O Google" : "O Cesium"} recusou a chave (${code}). ${k.google ? "Confira se ela tem a Map Tiles API ativa, com faturamento, e se aceita este site." : "Confira o token do Cesium ion."}` : OFF("A cidade fotorrealista não carregou.")); });
+    let lost = 0, got = 0; t.addEventListener("load-model", () => got++);
+    t.addEventListener("load-error", (e) => {
+      if (job !== this.job || this.state !== "loading") return; const x = e as unknown as { tile?: unknown; error?: Error };
+      if (x.tile && (got || ++lost < 25)) return; // a piece that fails is only a hole, and it is asked for again
+      const m = String(x.error?.message ?? ""), code = /(?:status|code) (\d{3})/.exec(m)?.[1]; console.warn("cidade fotorrealista", way, m);
+      this.refused.push(way === "google" ? `Chave do Google: ${code ? `recusada (${code}). Ela precisa da Map Tiles API ativa, com faturamento, e aceitar este site.` : `sem resposta (${m.slice(0, 80)}).`}` : `Token do Cesium ion: ${code ? `recusado (${code}).${code === "401" ? " Ele venceu ou foi trocado." : code === "404" || code === "403" ? " Falta incluir Google Photorealistic 3D Tiles nos seus Assets do Cesium." : ""}` : `sem resposta (${m.slice(0, 80)}).`}`);
+      if (ways[turn + 1]) { this.clear(); this.state = "loading"; this.t0 = performance.now(); this.cut(); this.stream(p, turn + 1); } else this.fail(window.origin === "null" ? OFF("A cidade fotorrealista não carregou.") : `A cidade fotorrealista não carregou. ${this.refused.join(" ")}`);
+    });
     this.root.add(t.group); void this.replaced(p);
   }
   private credits() {
     const l: { type: string; value: unknown }[] = []; this.tiles?.getAttributions(l); const s = l.filter((x) => x.type === "string").map((x) => String(x.value)).join(" · ");
-    this.credit = `Google Maps${cityKeys().google ? "" : " · Cesium ion"}${s ? ` · ${s}` : ""}`.slice(0, 240);
+    this.credit = `Google Maps${this.tiles?.getPluginByName("CESIUM_ION_AUTH_PLUGIN") ? " · Cesium ion" : ""}${s ? ` · ${s}` : ""}`.slice(0, 240);
   }
   /** The project was turned: true north lies elsewhere. */
   turn(north: number) { if (!this.place || this.place.north === north) return; this.place = { ...this.place, north }; if (this.mode === "blocks") this.set("blocks", this.place); else this.fits = 0; this.o.changed(); }

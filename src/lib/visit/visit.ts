@@ -142,7 +142,7 @@ export class Visit {
     c.open(this.fin.ground, "lawn"); if (s.lat !== undefined && s.lon !== undefined) this.spotAt = { lat: s.lat, lon: s.lon, north: this.ui.sun.north, x: m?.x ?? 0, y: m?.y ?? 0, zero: m?.zero };
     this.ground!.outside = (x, z) => (Math.hypot(x - this.feet.x, z - this.feet.z) < 12 ? c.walk(x, z) : null);
     let last: string | null = null; try { last = localStorage.getItem("ifm-city"); } catch { /* private mode */ }
-    if (m && this.spotAt && last !== "none") this.around(c.key && last !== "blocks" ? "photo" : "blocks", false); else this.tellCity();
+    if (m && this.spotAt && last !== "none") this.around(c.key ? "photo" : "blocks", false); else this.tellCity();
   }
   private tellCity() { const c = this.city; if (!c || this.dead) return; const n = { mode: c.mode, state: c.state, note: c.note, credit: c.credit, place: !!this.spotAt, key: c.key, wait: this.ui.city.wait, lift: c.lift, free: c.free }; if (JSON.stringify(n) !== JSON.stringify(this.ui.city)) this.set({ city: n }); }
   around(mode: CityMode, keep = true) {
