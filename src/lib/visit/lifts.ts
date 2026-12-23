@@ -52,7 +52,7 @@ export class Cabin {
     // Control panel on the right hand of who looks at the door from inside.
     const px = -l.left + 0.022; box(0.012, 1.0, 0.2, px, 1.25, F + 0.28, panel); l.stops.forEach((_, i) => { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 16).rotateZ(Math.PI / 2), lamp); b.position.set(px + 0.01, 0.98 + i * Math.min(0.075, 0.6 / l.stops.length), F + 0.28); this.root.add(b); });
     for (const s of [-1, 1]) { const o = box(l.open, l.tall, 0.022, (s * l.open) / 2, l.tall / 2, F - 0.045, steel); this.doors.push(o); }
-    const cv = document.createElement("canvas"); cv.width = 512; cv.height = 128; this.pen = cv.getContext("2d")!; this.screen = new THREE.CanvasTexture(cv); this.screen.colorSpace = THREE.SRGBColorSpace;
+    const cv = document.createElement("canvas"); cv.width = 512; cv.height = 128; this.pen = cv.getContext("2d", { willReadFrequently: true })!; this.screen = new THREE.CanvasTexture(cv); this.screen.colorSpace = THREE.SRGBColorSpace;
     const sc = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.11), new THREE.MeshBasicMaterial({ map: this.screen, toneMapped: false })); sc.position.set(0, Math.min(H - 0.07, l.tall + 0.075), F + 0.03); this.root.add(sc);
     this.root.position.set(l.x, 0, l.z); this.root.rotation.y = Math.atan2(l.into.x, l.into.z); this.root.visible = false;
   }

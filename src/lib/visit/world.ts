@@ -11,8 +11,10 @@ export interface VisitSource { id: string; model: FragmentsModel; meta: ElementM
 export interface Block { box: THREE.Box3; geometry: THREE.BufferGeometry; mesh: THREE.Mesh; kind: Kind; solid: boolean; /** glimpses that failed since it was last seen */ miss?: number; /** studs, screws, buttons: only drawn from near, never in the way */ tiny?: boolean; /** never drawn: only stops feet */ barrier?: boolean; /** model it comes from */ src?: string }
 /** One moving panel of a door: hinged (turns around a vertical axis) or sliding. */
 export interface Leaf { group: THREE.Group; sign: number; slide: THREE.Vector3 | null; /** no panel could be told apart: the whole door gives way */ whole?: boolean; home?: THREE.Vector3; /** drawn standing open: the turn that closes it */ rest?: number; /** counter top that lifts: the axis it turns on */ flap?: THREE.Vector3; /** shutter: where its slats vanish, how far it goes up, and the slats as drawn */ roll?: { top: number; rise: number; parts: { at: THREE.BufferAttribute; y: Float32Array }[] } }
-export interface Door { center: THREE.Vector3; normal: THREE.Vector3; along: THREE.Vector3; width: number; base: number; name: string; leaves: Leaf[]; open: number; side: number; /** opened with the space bar */ hold: boolean; /** model it comes from */ src?: string; /** opened by itself */ auto: boolean; /** side it opens to, along `normal`; 0 = not known */ swing: -1 | 0 | 1; /** landing door of a lift: only the lift opens it */ lift?: boolean; /** height of the leaves */ tall?: number; /** shaft or panel: a hand opens it, passing by does not */ closet?: boolean; /** lift-up part of a counter */ flap?: boolean; /** arm of a turnstile or of a car park barrier (also a flap) */ gate?: boolean }
-export interface World { root: THREE.Group; blocks: Block[]; doors: Door[]; box: THREE.Box3; archBox: THREE.Box3; storeys: { name: string; y: number; doors: number; /** open to the sky: no door leads there, the menu does */ roof?: boolean }[]; groundY: number; triangles: number; bearing: number; dropped: number; /** how the doors were understood */ doorKinds: { leaf: number; ajar: number; whole: number; fixed: number; hardware: number; lift: number; /** drawn open, and closed by the visit */ closed: number }; byKind: Partial<Record<Kind, number>>; fixedNames: string[]; /** triangles in the file, before the dense pieces were lightened */ original: number; /** doors that had a wall layer across them */ cut: number; /** slabs taken for tiled roofs */ roofs: number }
+export interface Door { center: THREE.Vector3; normal: THREE.Vector3; along: THREE.Vector3; width: number; base: number; name: string; leaves: Leaf[]; open: number; side: number; /** opened with the space bar */ hold: boolean; /** model it comes from */ src?: string; /** opened by itself */ auto: boolean; /** someone of the building is going through */ guest?: THREE.Vector3; /** side it opens to, along `normal`; 0 = not known */ swing: -1 | 0 | 1; /** landing door of a lift: only the lift opens it */ lift?: boolean; /** height of the leaves */ tall?: number; /** shaft or panel: a hand opens it, passing by does not */ closet?: boolean; /** lift-up part of a counter */ flap?: boolean; /** arm of a turnstile or of a car park barrier (also a flap) */ gate?: boolean }
+/** Where people can sit or wash their hands. `p` = floor under the middle, `front` = where it faces (null: not told by its shape). */
+export interface Seat { kind: "seat" | "basin"; p: THREE.Vector3; height: number; front: THREE.Vector3 | null; src: string }
+export interface World { /** furniture that people use */ seats: Seat[]; computers: { p: THREE.Vector3; src: string }[]; /** beds, stretchers: a health building */ care: number; root: THREE.Group; blocks: Block[]; doors: Door[]; box: THREE.Box3; archBox: THREE.Box3; storeys: { name: string; y: number; doors: number; /** open to the sky: no door leads there, the menu does */ roof?: boolean }[]; groundY: number; triangles: number; bearing: number; dropped: number; /** how the doors were understood */ doorKinds: { leaf: number; ajar: number; whole: number; fixed: number; hardware: number; lift: number; /** drawn open, and closed by the visit */ closed: number }; byKind: Partial<Record<Kind, number>>; fixedNames: string[]; /** triangles in the file, before the dense pieces were lightened */ original: number; /** doors that had a wall layer across them */ cut: number; /** slabs taken for tiled roofs */ roofs: number }
 
 const CELL = 20, CELL_Y = 6;
 /** Dense pieces are kept in smaller blocks, one storey high, so that those behind walls can be left out of the picture one room at a time. */
@@ -141,6 +143,7 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
     if (!r) { r = speck ? lighter(raw, 12, 0.006, 0.02) : kind === "glass" ? lighter(raw, 200, 0.004, 0.02) : small ? lighter(raw, 300, 0.003, 0.012) : lighter(raw, 900, 0.008, 0.03); if (key) light.set(key, r); }
     return r;
   };
+  const seats: Seat[] = [], computers: World["computers"] = []; let care = 0;
   let current = ""; // model whose pieces are being placed: blocks are never shared, so that a model can leave the visit alone
   const partsOf = (s: VisitSource, meshes: MeshData[], mw: THREE.Matrix4, kind?: Kind): Part[] => {
     current = s.id; const out: Part[] = [], t = new THREE.Matrix4(), nm = new THREE.Matrix3(), look = looks.get(s.id)!;
@@ -269,6 +272,12 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
         if (sky) { roofs++; for (const q of parts) add(q, sky, m, (k) => bucket(k, c)); continue; }
         // A window whose file has no transparent colour: its thinnest large piece is taken as the glass.
         const pane = kind === "frame" && /WINDOW/.test(m.type) && !parts.some((q) => q.clear) ? thinnest(parts) : null;
+        if (kind === "furniture" || kind === "ceramic" || kind === "generic") {
+          const n = `${m.name ?? ""} ${m.family}`.toLowerCase(); if (/\bleito|\bmaca\b|hospital|cir[úu]rgic|mesa exame/.test(n)) care++;
+          if (/computador|notebook|laptop|\bdesktop\b/.test(n)) computers.push({ p: c.clone(), src: current });
+          else if (kind !== "ceramic" && SEAT.test(n) && !/rodas|beb[eê]|infantil|higi[eê]nic|banho|articul|odonto|suporte|capa\b/.test(n)) seats.push(...readSeats(parts, b, current));
+          else if (kind === "ceramic" && /lavat|\bcuba|\bpia\b/.test(n) && !/torneira|sif[ãa]o|misturador|v[áa]lvula|ducha/.test(n) && b.max.y - b.min.y < 1.2) seats.push({ kind: "basin", p: c.clone(), height: b.max.y, front: null, src: current });
+        }
         const gate = !/PIPE|DUCT|CABLE/.test(m.type) && /catraca|torniquete|roleta|turnstile|cancela\b|bloqueio (de )?(pedestre|acesso)/i.test(`${m.name ?? ""} ${m.family}`) ? readGate(parts, b) : null, flap = gate ?? (kind === "furniture" ? readFlap(parts, b) : null);
         if (flap) {
           const skin: Kind = layerOf(kind) === "arch" && kind !== "glass" ? kind : "furniture", box = new Bucket(skin), group = new THREE.Group(), at = flap.hinge; for (const q of gate?.arm ?? [flap.top]) add(q, skin, m, () => box);
@@ -312,7 +321,7 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
   storeys.push(...await roofLevels(sources, blocks, storeys[storeys.length - 1]?.y ?? -Infinity));
   const named = storeys.find((s) => /t[ée]rreo|ground|implanta|pilotis/i.test(s.name));
   const groundY = (named ?? storeys.find((s) => !/sub|garag|cisterna|funda/i.test(s.name)) ?? { y: archBox.isEmpty() ? box.min.y : archBox.min.y }).y;
-  return { root, blocks, doors, box, archBox: archBox.isEmpty() ? box.clone() : archBox, storeys, groundY, triangles, bearing, dropped, original, cut, roofs, doorKinds, byKind, fixedNames: [...fixedNames] };
+  return { root, blocks, doors, box, archBox: archBox.isEmpty() ? box.clone() : archBox, storeys, groundY, triangles, bearing, dropped, original, cut, roofs, doorKinds, byKind, fixedNames: [...fixedNames], seats, computers, care };
 }
 
 /** Roofs one can stand on, above the last floor with doors: what the sky sees, gathered by height, with the name the project gives to that level. */
@@ -487,6 +496,29 @@ function readOpen(parts: Part[], b: THREE.Box3) {
   for (const x of out) { const m = (x.f.u0 + x.f.u1) / 2; leaves.reduce((p, q) => (Math.abs(q.mid - m) < Math.abs(p.mid - m) ? q : p)).parts.push(x.part); }
   const a = Math.min(...leaves.map((l) => l.span.u0)), z = Math.max(...leaves.map((l) => l.span.u1)), center = along.clone().multiplyScalar((a + z) / 2).addScaledVector(normal, edge).setY((b.min.y + b.max.y) / 2);
   return { door: { center, normal, along, width: z - a, base: b.min.y }, plane: edge, side, leaves, frame };
+}
+
+const SEAT = /cadeira|poltrona|sof[áa]|\bassento|\bbanco\b|banqueta|longarina|\bchair|\bstool|\bbench|armchair/;
+/** Places on a chair, sofa or bench: the seat is the level face at knee height, the back rises on one side of it. */
+function readSeats(parts: Part[], b: THREE.Box3, src: string): Seat[] {
+  const y0 = b.min.y, H = b.max.y - y0; if (H < 0.35 || H > 1.7) return [];
+  const bins = new Float64Array(40), A = new THREE.Vector3(), B = new THREE.Vector3(), tris: { x: number; y: number; z: number; a: number; up: boolean }[] = [];
+  for (const q of parts) for (let k = 0; k < q.i.length; k += 3) {
+    const a = q.p[q.i[k]!]!, d = q.p[q.i[k + 1]!]!, e = q.p[q.i[k + 2]!]!; A.subVectors(d, a); B.subVectors(e, a); A.cross(B); const s = A.length() / 2; if (!(s > 0)) continue;
+    const y = (a.y + d.y + e.y) / 3 - y0, up = Math.abs(A.y) / (2 * s) > 0.75; tris.push({ x: (a.x + d.x + e.x) / 3, y, z: (a.z + d.z + e.z) / 3, a: s, up }); if (up && y > 0.3 && y < 0.62) bins[Math.floor(y / 0.02)]! += s;
+  }
+  let at = 0; bins.forEach((v, i) => { if (v + (bins[i + 1] ?? 0) > at + 1e-9) at = v + (bins[i + 1] ?? 0); }); if (at < 0.05) return [];
+  let top = 0; bins.forEach((v, i) => { if (v + (bins[i + 1] ?? 0) > at * 0.55) top = i; }); const h = (top + 1) * 0.02; // the upper face of the cushion, not its underside
+  const face = tris.filter((t) => t.up && Math.abs(t.y - h) < 0.05), area = face.reduce((n, t) => n + t.a, 0); if (area < 0.04) return [];
+  const mid = new THREE.Vector3(); for (const t of face) { mid.x += (t.x * t.a) / area; mid.z += (t.z * t.a) / area; }
+  const turn = parts.find((q) => q.turn)?.turn, e = turn ? new THREE.Vector3().setFromMatrixColumn(turn, 0).setY(0) : new THREE.Vector3(1, 0, 0); if (e.lengthSq() < 1e-9) e.set(1, 0, 0); e.normalize();
+  const back = new THREE.Vector3(); let w = 0; for (const t of tris) if (t.y > h + 0.22) { back.x += (t.x - mid.x) * t.a; back.z += (t.z - mid.z) * t.a; w += t.a; }
+  let front: THREE.Vector3 | null = null; if (w > 0.02 && back.multiplyScalar(1 / w).length() > 0.05) { front = [e, e.clone().negate(), new THREE.Vector3(-e.z, 0, e.x), new THREE.Vector3(e.z, 0, -e.x)].sort((p, q) => p.dot(back) - q.dot(back))[0]!.clone(); }
+  // Turned chairs keep their own angle when no axis fits.
+  if (front && front.dot(back) / back.length() > -0.85) front = back.clone().normalize().negate();
+  const along = front ? new THREE.Vector3(-front.z, 0, front.x) : null; let u0 = 0, u1 = 0; if (along) { const u = face.flatMap((t) => [(t.x - mid.x) * along.x + (t.z - mid.z) * along.z]); u0 = Math.min(...u); u1 = Math.max(...u); const s = new THREE.Vector3(b.max.x - b.min.x, 0, b.max.z - b.min.z), full = Math.abs(s.x * along.x) + Math.abs(s.z * along.z); if (full > 1 && u1 - u0 < full * 0.7) { u0 = -full / 2; u1 = full / 2; } }
+  const W = u1 - u0, n = W > 1 ? Math.min(5, Math.floor((W + 0.1) / 0.6)) : 1;
+  return Array.from({ length: n }, (_, i) => ({ kind: "seat" as const, p: (n > 1 ? mid.clone().addScaledVector(along!, u0 + (W * (i + 0.5)) / n) : mid.clone()).setY(y0), height: h, front: front?.clone() ?? null, src }));
 }
 
 /** Turnstile or barrier: the bar held at one end that stands across the way. A person's arm drops, a car's barrier rises. */

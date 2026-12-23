@@ -201,7 +201,7 @@ export class Ground {
   covered(p: THREE.Vector3) { return !!this.cast(new THREE.Vector3(p.x, p.y + 1.2, p.z), new THREE.Vector3(0, 1, 0), 12, this.around(p.x, p.z)); }
 
   /** Floor reachable on foot from `from`, on the same storey and under a roof; made in slices so the page keeps answering. */
-  async plan(from: THREE.Vector3, alive: () => boolean, /** milliseconds of work between pauses, and the pause: gentle while the visitor is walking */ work = 10, rest = 0): Promise<Plan | null> {
+  async plan(from: THREE.Vector3, alive: () => boolean, /** milliseconds of work between pauses, and the pause: gentle while the visitor is walking */ work = 10, rest = 0, /** only this far from the start */ radius = Infinity): Promise<Plan | null> {
     const size = this.world.archBox.getSize(new THREE.Vector3()), C = size.x * size.z > 2500 ? 0.36 : 0.25, plan = new Plan(C, from);
     // Rooms are explored first; what lies outside waits, and only a little of it is looked at.
     const spots = new Map<string, 0 | 1 | 2>(), kind = (x: number, y: number, z: number) => { const k = `${Math.round(x)},${Math.round(z)}`; let v = spots.get(k); if (v === undefined) { const p = new THREE.Vector3(x, y, z); spots.set(k, (v = !this.covered(p) ? 0 : this.inside(p) ? 2 : 1)); } return v; }; // open sky, under a cover, indoors
@@ -216,8 +216,9 @@ export class Ground {
           const ni = c.i + di, nj = c.j + dj;
           if (plan.seen.has(Plan.key(ni, nj))) continue;
           plan.seen.add(Plan.key(ni, nj));
+          if (Math.hypot(ni, nj) * C > radius) continue;
           const x = from.x + ni * C, z = from.z + nj * C, y = this.height(x, c.y, z, STEP);
-          if (y === null || Math.abs(y - from.y) > 0.6 || !this.free(x, y, z, 0.2)) continue;
+          if (y === null || Math.abs(y - from.y) > 0.6 || (radius < Infinity && Math.abs(y - c.y) > 0.21) /* people of the building do not climb on the furniture */ || !this.free(x, y, z, 0.2)) continue;
           const what = kind(x, y, z), open = what === 2 ? 0 : (sky.get(i) ?? 0) + (what ? 0 : 1); if (open > reach) continue;
           const room = what === 2, k = plan.add(ni, nj, y, room); if (room) next.push(k); else { sky.set(k, open); later.push(k); out++; }
         }
@@ -272,6 +273,8 @@ export class Plan {
     }
     return out;
   }
+  /** Square closest to a point, no farther than `reach`; -1 when there is none. */
+  square(x: number, z: number, reach: number) { const i = (x - this.o.x) / this.size, j = (z - this.o.z) / this.size, r = Math.ceil(reach / this.size); let b = -1, d = (reach / this.size) ** 2 + 1e-6; for (let a = -r; a <= r; a++) for (let c = -r; c <= r; c++) { const I = Math.round(i) + a, J = Math.round(j) + c, e = (I - i) ** 2 + (J - j) ** 2; if (e >= d) continue; const k = this.at.get(Plan.key(I, J)); if (k !== undefined) { d = e; b = k; } } return b; }
   nearest(p: THREE.Vector3) { let b = 0, d = Infinity; this.cells.forEach((c, k) => { const e = (c.x - p.x) ** 2 + (c.z - p.z) ** 2; if (e < d) { d = e; b = k; } }); return b; }
   /** One look outside: the spot some 5 m from a way out that costs the least detour, preferably not back at the entrance where the visit began. `after` = the stop it follows. */
   private async outing(order: number[], start: number, rest: number): Promise<{ after: number; k: number } | null> {
@@ -297,10 +300,25 @@ export class Plan {
     for (const best of order) { await pause(); const l = this.path(cur, best); if (l.length > 1) legs.push(l); cur = best; }
     return { legs, end: cur };
   }
+  /** Same as `path`, for people of the building: looks only where it has to. Null when it is too far. */
+  quick(from: number, to: number, max = 14000): THREE.Vector3[] | null {
+    const g = new Map<number, number>([[from, 0]]), prev = new Map<number, number>(), T = this.cells[to]!, heap: [number, number][] = [], est = (k: number) => { const c = this.cells[k]!; return Math.hypot(c.i - T.i, c.j - T.j); };
+    const push = (f: number, k: number) => { let i = heap.push([f, k]) - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p]![0] <= f) break; heap[i] = heap[p]!; i = p; } heap[i] = [f, k]; };
+    const pop = () => { const top = heap[0]!, last = heap.pop()!; if (heap.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1]![0] < heap[c]![0]) c++; if (heap[c]![0] >= last[0]) break; heap[i] = heap[c]!; i = c; } heap[i] = last; } return top; };
+    push(est(from), from); const done = new Set<number>();
+    while (heap.length && done.size < max) {
+      const [, k] = pop(); if (done.has(k)) continue; done.add(k); if (k === to) { const l: number[] = []; for (let x: number | undefined = k; x !== undefined; x = prev.get(x)) l.unshift(x); return this.smooth(l); }
+      for (const x of this.near(k, true)) { if (done.has(x)) continue; const a = this.cells[k]!, b = this.cells[x]!, d = g.get(k)! + Math.hypot(a.i - b.i, a.j - b.j) * (1 + 3 / b.room ** 1.5) * (b.in ? 1 : 2.5); if (d < (g.get(x) ?? Infinity)) { g.set(x, d); prev.set(x, k); push(d + est(x), x); } }
+    }
+    return null;
+  }
   /** The way between two squares, down the middle of rooms and corridors. */
   path(cur: number, best: number): THREE.Vector3[] {
       const { dist, prev } = this.flood(cur); if (!Number.isFinite(dist[best]!)) return [];
       const path: number[] = []; for (let k = best; k >= 0; k = prev[k]!) path.unshift(k);
+      return this.smooth(path);
+  }
+  private smooth(path: number[]): THREE.Vector3[] {
       // Rounded off along the way, without leaving the middle: corridors are walked down their centre line.
       const at = path.map((k) => this.cells[k]!), pts = at.map((c, i) => {
         const w = Math.min(5, i, at.length - 1 - i); let x = 0, z = 0; for (let k = -w; k <= w; k++) { x += at[i + k]!.x; z += at[i + k]!.z; }

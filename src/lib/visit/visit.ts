@@ -7,10 +7,11 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { disciplineOf, Finishes, type CeilingFinish, type FloorFinish, type Kind, type WallFinish } from "./finishes";
+import { disciplineOf, Finishes, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish } from "./finishes";
 import { buildWorld, masses, type Block, type Door, type Mass, type VisitSource, type World } from "./world";
 import { Avatar, type PeopleFile } from "./avatar";
 import { personOf } from "./people";
+import { Crowd, type Amount } from "./crowd";
 import { EYE, Ground, type Plan } from "./ground";
 import { Cabin, findLifts, plain, type Lift, type LiftStop } from "./lifts";
 import { daylight, northVector, sunAt, sunVector, today, type SunPlace } from "./solar";
@@ -18,12 +19,12 @@ import type { SiteHint } from "./door-hints";
 import { drawFloor, type FloorPlan } from "./floorplan";
 
 /** Everything another screen needs to show the same scene. `p` = eyes, metres in IFC axes from the shared origin. */
-export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pitch: number; hour: number; xray: boolean; floor: FloorFinish; wall: WallFinish; ceiling?: CeilingFinish; /** doors standing open */ doors?: number[]; /** structure and services in vivid colours */ vivid?: boolean; /** cut height while moving across the plan */ top?: number; /** place, day and north, for true shadows */ sun?: SunPlace; /** seen from behind the visitor, and which person */ third?: boolean; who?: string; /** in a lift: which, height of the cabin floor, doors 0 to 1, stop it goes to */ ride?: [number, number, number, number] }
+export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pitch: number; hour: number; xray: boolean; floor: FloorFinish; wall: WallFinish; ceiling?: CeilingFinish; door?: DoorFinish; /** people in the building */ crowd?: Amount; /** doors standing open */ doors?: number[]; /** structure and services in vivid colours */ vivid?: boolean; /** cut height while moving across the plan */ top?: number; /** place, day and north, for true shadows */ sun?: SunPlace; /** seen from behind the visitor, and which person */ third?: boolean; who?: string; /** in a lift: which, height of the cabin floor, doors 0 to 1, stop it goes to */ ride?: [number, number, number, number] }
 /** Part of the guided tour. `pass`: nothing to look at when it ends. `see`: the walls turn to glass on the way, or at the stop. `ride`: it ends in a lift. */
 interface TourLeg { p: THREE.Vector3[]; pass?: boolean; stair?: boolean; see?: "way" | "stop"; ride?: { lift: Lift; from: number; to: number } }
 /** `x`: seconds of X-ray left. `done`: no more legs will come. */
 interface Tour { legs: TourLeg[]; leg: number; at: number; turn: number; v: number; x: number; done: boolean }
-export interface VisitUi { phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "follow"; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
+export interface VisitUi { /** finish of the doors */ leaf: DoorFinish; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "follow"; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
 export interface VisitOptions { renderer: THREE.WebGLRenderer; host: HTMLElement; sources: VisitSource[]; origin: THREE.Vector3; from: { position: THREE.Vector3; target: THREE.Vector3 }; /** place and north read from the IFC */ site?: SiteHint; /** where the files of the people come from, when not from the site itself */ people?: PeopleFile; onUi: (u: VisitUi) => void; onState?: (s: VisitState) => void; start?: VisitState; following?: boolean }
 
 /** Failed glimpses in a row before a block counts as hidden. */
@@ -69,6 +70,8 @@ export class Visit {
   private readonly lamp = new THREE.PointLight(0xfff1de, 0, 9, 1.4);
   private readonly sky = new Sky();
   private readonly sunDir = new THREE.Vector3();
+  /** The graphics card dropped everything and came back: the ambient light has to be made again, or the rooms stay dark. */
+  private lostLight = false; private relight = () => { this.lostLight = true; this.envDue = performance.now(); this.shadowAt.x = 1e9; this.w = 0; this.dirty = 3; if (this.world) { this.plans.clear(); this.set({ storeys: [...this.ui.storeys] }); } };
   private pmrem: THREE.PMREMGenerator; private env: THREE.WebGLRenderTarget | null = null;
   private envDue = 0;
   private composer: EffectComposer | null = null; private ao: GTAOPass | null = null;
@@ -93,8 +96,8 @@ export class Visit {
     this.sky.scale.setScalar(1200); this.sky.userData["noAO"] = true;
     this.scene.add(this.sky, this.hemi, this.sun, this.sun.target, this.lamp);
     this.sun.castShadow = true; this.sun.shadow.mapSize.setScalar(phone ? 1024 : 4096); this.sun.shadow.normalBias = 0.03; this.sun.shadow.bias = -0.0002;
-    this.ui = { phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", storeys: [], storey: 0, dropped: 0, door: null, ...this.firstPlace(o.site ?? {}) };
-    this.bind(input);
+    this.ui = { phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, ...this.firstPlace(o.site ?? {}) };
+    this.bind(input); r.domElement.addEventListener("webglcontextrestored", this.relight); this.offs.push(() => r.domElement.removeEventListener("webglcontextrestored", this.relight));
   }
 
   private set(p: Partial<VisitUi>) { this.ui = { ...this.ui, ...p }; this.dirty = 3; if (!this.dead) this.o.onUi(this.ui); }
@@ -130,7 +133,7 @@ export class Visit {
     const bare = !w.doors.length && n.doors.length > 0, deep = bare || n.blocks.some((b) => b.kind === "site" || (b.kind === "floor" && b.box.min.y < w.groundY - 1.5));
     w.blocks.push(...n.blocks); w.doors.push(...n.doors); w.box.union(n.box); w.root.add(n.root);
     if (n.blocks.some((b) => b.kind === "wall")) w.archBox.union(n.archBox);
-    w.triangles += n.triangles; w.original += n.original; w.dropped += n.dropped; w.cut += n.cut; w.roofs += n.roofs; w.fixedNames.push(...n.fixedNames);
+    w.triangles += n.triangles; w.original += n.original; w.dropped += n.dropped; w.cut += n.cut; w.roofs += n.roofs; w.fixedNames.push(...n.fixedNames); w.seats.push(...n.seats); w.computers.push(...n.computers); w.care += n.care;
     for (const k of Object.keys(n.doorKinds) as (keyof typeof n.doorKinds)[]) w.doorKinds[k] += n.doorKinds[k];
     for (const [k, v] of Object.entries(n.byKind) as [Kind, number][]) w.byKind[k] = (w.byKind[k] ?? 0) + v;
     if (bare) { w.storeys.splice(0, w.storeys.length, ...n.storeys); w.groundY = n.groundY; } else for (const s of n.storeys) if (!s.roof && w.storeys.every((t) => Math.abs(t.y - s.y) > 1)) w.storeys.push(s);
@@ -150,6 +153,7 @@ export class Visit {
     for (const b of out) { b.mesh.removeFromParent(); b.geometry.dispose(); }
     for (const d of away) for (const l of d.leaves) { l.group.traverse((x) => (x as THREE.Mesh).geometry?.dispose()); l.group.removeFromParent(); }
     const stay = w.blocks.filter((b) => !out.has(b)), doors = w.doors.filter((d) => d.src !== id); w.blocks.splice(0, w.blocks.length, ...stay); w.doors.splice(0, w.doors.length, ...doors); this.lent.length = this.veiled.length = 0;
+    w.seats = w.seats.filter((x) => x.src !== id); w.computers = w.computers.filter((x) => x.src !== id);
     w.box.makeEmpty(); w.archBox.makeEmpty(); w.triangles = 0; for (const k of Object.keys(w.byKind) as Kind[]) delete w.byKind[k];
     for (const b of stay) { w.box.union(b.box); if (b.kind === "wall") w.archBox.union(b.box); const n = (b.geometry.index?.count ?? 0) / 3; w.triangles += n; w.byKind[b.kind] = (w.byKind[b.kind] ?? 0) + n; }
     if (w.archBox.isEmpty()) w.archBox.copy(w.box);
@@ -164,7 +168,7 @@ export class Visit {
   private settle(deep: boolean) {
     const w = this.world!, g = this.ground!; g.furniture(!this.ui.xray);
     if (deep) { for (const m of [this.soil, this.grass]) if (m) { this.scene.remove(m); m.geometry.dispose(); } this.soil = this.grass = null; this.pit = false; this.lawn(w); }
-    this.plans.clear(); this.thinAt.x = this.shadowAt.x = this.indoorAt.x = 1e9; this.lane = null; this.dirty = 3;
+    this.crowd?.reset(); this.plans.clear(); this.thinAt.x = this.shadowAt.x = this.indoorAt.x = 1e9; this.lane = null; this.dirty = 3;
     this.set({ storeys: [...w.storeys], storey: -1, dropped: w.dropped, technical: this.isTechnical(w) }); this.onStorey();
     if (this.ui.mode === "walk" && !this.ui.xray && !g.free(this.feet.x, this.feet.y, this.feet.z)) { const p = this.landing(this.feet.x, this.feet.z, this.feet.y, 3) ?? this.spot(this.feet.x, this.feet.y, this.feet.z); if (p) this.stand(p, this.yaw, this.pitch); }
   }
@@ -231,6 +235,7 @@ export class Visit {
   }
   /** Soft light from all around: a neutral gradient by time of day, so white walls stay white. */
   private bakeEnv() {
+    if (this.lostLight) { this.lostLight = false; this.pmrem = new THREE.PMREMGenerator(this.o.renderer); this.env = null; }
     const c = document.createElement("canvas"); c.width = 4; c.height = 128;
     const g = c.getContext("2d")!, gr = g.createLinearGradient(0, 0, 0, 128), low = Math.max(0, 1 - this.sunDir.y / 0.5);
     gr.addColorStop(0, low > 0.4 ? "#b9bccb" : "#d5dfe8"); gr.addColorStop(0.42, low > 0.4 ? "#f2cfa6" : "#fbfaf6"); gr.addColorStop(0.52, "#cfc6b8"); gr.addColorStop(1, "#8a8276");
@@ -427,6 +432,14 @@ export class Visit {
     if (!on && this.ui.mode === "walk" && !this.flight && !this.hop && !g.free(this.feet.x, this.feet.y, this.feet.z)) { const p = this.landing(this.feet.x, this.feet.z, this.feet.y, 3) ?? this.spot(this.feet.x, this.feet.y, this.feet.z); if (p) { this.move = null; this.stand(p, this.yaw, this.pitch); } } // was standing where a wall or a sofa comes back
   }
   finish(floor: FloorFinish, wall: WallFinish, ceiling: CeilingFinish = this.ui.ceiling) { this.fin.set(floor, wall, ceiling); this.set({ floor, wall, ceiling }); this.dirty = 3; }
+  leaf(door: DoorFinish) { this.fin.setDoor(door); this.set({ leaf: door }); }
+  private crowd: Crowd | null = null; private crowdAt = 0; private shove = 0;
+  /** How many people live in the building. False when they could not be loaded. */
+  async people(amount: Amount): Promise<boolean> {
+    if (!this.world || !this.ground) return false;
+    if (!this.crowd) { const c = (this.crowd = new Crowd(this.world, this.ground, this.touch, () => { if (!this.dead && this.crowd === c && (this.ui.crowd !== c.amount || this.ui.gathering !== c.busy)) this.set({ crowd: c.amount, gathering: c.busy }); this.dirty = 3; }, this.o.people)); this.scene.add(c.root); }
+    return this.crowd.set(amount, this.feet);
+  }
   vivid(on: boolean) {
     this.fin.vivid(on);
     for (const b of this.world?.blocks ?? []) if (b.kind === "mep") b.geometry.setAttribute("color", b.geometry.userData[on ? "vivid" : "natural"] as THREE.BufferAttribute);
@@ -483,6 +496,9 @@ export class Visit {
     if (this.dead) return;
     let p = this.spot(this.feet.x, s.y, this.feet.z, null, !!s.roof);
     if (!p && s.roof) { const c = (masses(this.world!, this.world!.groundY)[0]?.box ?? this.world!.archBox).getCenter(new THREE.Vector3()); p = this.spot(c.x, s.y, c.z, null, true); }
+    if (!p && !s.roof) for (const d of this.world!.doors.filter((x) => !x.closet && Math.abs(x.base - s.y) < 0.8).sort((a, b) => a.center.distanceTo(this.feet) - b.center.distanceTo(this.feet)).slice(0, 60)) { // the floor starts far from here: beside its nearest door
+      for (const k of d.lift ? [1.2, -1.2] : [1, -1]) { const q = this.landing(d.center.x + d.normal.x * k, d.center.z + d.normal.z * k, d.base, 0.3); if (q && Math.abs(q.y - d.base) < 0.3 && this.ground.covered(q)) { p = q; break; } } if (p) break;
+    }
     if (p) this.stand(p);
     this.set(p ? { veil: false, storey: i } : { veil: false });
   }
@@ -549,7 +565,7 @@ export class Visit {
   // ---- shared scene --------------------------------------------------------------------------------------------
   state(): VisitState {
     const c = this.airborne ? this.camera.position : this.head, o = this.o.origin, r = (n: number, k = 1000) => Math.round(n * k) / k;
-    return { v: 1, p: [r(c.x - o.x), r(-(c.z - o.z)), r(c.y - o.y)], yaw: r(wrap(this.yaw)), pitch: r(this.pitch), hour: this.ui.hour, xray: this.ui.xray, floor: this.ui.floor, wall: this.ui.wall, ceiling: this.ui.ceiling, vivid: this.ui.vivid, ...(this.ui.third ? { third: true, who: this.ui.who } : {}), ...(this.ride ? { ride: [this.lifts.indexOf(this.ride.lift), r(this.ride.y - o.y), r(this.ride.step === "go" ? 0 : (this.ride.step === "open" || this.ride.step === "out" ? this.ride.to : this.ride.from).door.open, 100), this.ride.lift.stops.indexOf(this.ride.to)] as [number, number, number, number] } : {}), sun: this.ui.sun, ...(this.hop ? { top: r(this.fin.lens.uT.value - o.y) } : {}), doors: this.world?.doors.flatMap((d, i) => (d.hold || d.auto ? [i] : [])) ?? [] };
+    return { v: 1, p: [r(c.x - o.x), r(-(c.z - o.z)), r(c.y - o.y)], yaw: r(wrap(this.yaw)), pitch: r(this.pitch), hour: this.ui.hour, xray: this.ui.xray, floor: this.ui.floor, wall: this.ui.wall, ceiling: this.ui.ceiling, ...(this.ui.leaf !== "veneer" ? { door: this.ui.leaf } : {}), ...(this.ui.crowd !== "none" ? { crowd: this.ui.crowd } : {}), vivid: this.ui.vivid, ...(this.ui.third ? { third: true, who: this.ui.who } : {}), ...(this.ride ? { ride: [this.lifts.indexOf(this.ride.lift), r(this.ride.y - o.y), r(this.ride.step === "go" ? 0 : (this.ride.step === "open" || this.ride.step === "out" ? this.ride.to : this.ride.from).door.open, 100), this.ride.lift.stops.indexOf(this.ride.to)] as [number, number, number, number] } : {}), sun: this.ui.sun, ...(this.hop ? { top: r(this.fin.lens.uT.value - o.y) } : {}), doors: this.world?.doors.flatMap((d, i) => (d.hold || d.auto ? [i] : [])) ?? [] };
   }
   /** Live presentation: show the presenter's scene (null = walk on alone from here). */
   follow(s: VisitState | null) {
@@ -563,12 +579,15 @@ export class Visit {
     if (s.floor !== this.ui.floor || s.wall !== this.ui.wall || (s.ceiling ?? "plaster") !== this.ui.ceiling) this.finish(s.floor, s.wall, s.ceiling ?? "plaster");
     if (s.sun && JSON.stringify(s.sun) !== JSON.stringify(this.ui.sun)) { this.set({ sun: s.sun, known: true, hour: s.hour, day: this.dayOf(s.sun, s.hour) }); this.setHour(s.hour); }
     if (s.hour !== this.ui.hour) this.hour(s.hour);
+    if ((s.door ?? "veneer") !== this.ui.leaf) this.leaf(s.door ?? "veneer");
+    if ((s.crowd ?? "none") !== (this.crowd?.amount ?? "none") && this.crowdWant !== (s.crowd ?? "none")) { this.crowdWant = s.crowd ?? "none"; void this.people(this.crowdWant); }
     if (s.xray !== this.ui.xray) this.xray(s.xray);
     if (!!s.vivid !== this.ui.vivid) this.vivid(!!s.vivid);
     if (s.third && s.who && s.who !== this.ui.who) { this.set({ who: personOf(s.who).id }); void this.avatar?.wear(this.ui.who); }
     if (!!s.third !== this.ui.third) this.behind(!!s.third);
     this.dirty = 3;
   }
+  private crowdWant: Amount = "none";
   private jump(s: VisitState) { const e = this.eye(s); this.stand(new THREE.Vector3(e.x, e.y - EYE, e.z), s.yaw, s.pitch); }
   private land() { const g = this.ground; if (!g) return; const y = g.height(this.feet.x, this.feet.y, this.feet.z, 3); if (y !== null) this.feet.y = y; else if (this.entry) this.stand(this.entry.p, this.entry.yaw); }
 
@@ -587,7 +606,10 @@ export class Visit {
       const r = el.getBoundingClientRect(), k = ((e.clientX - r.left) / r.width) * 2 - 1, o = Math.max(0, (Math.abs(k) - 0.7) / 0.3); this.edge = Math.sign(k) * o * o;
     });
     let down: { x: number; y: number; id: number; t: number; far: boolean } | null = null;
-    on<PointerEvent>(el, "pointerdown", (e) => { (document.activeElement as HTMLElement | null)?.blur?.(); if (down || this.ui.mode === "follow") return; down = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), far: false }; try { el.setPointerCapture(e.pointerId); } catch { /* synthetic event */ } });
+    // With the mouse in charge of the view, the wheel button turns the X-ray on and off. No page scrolling comes with it.
+    on<MouseEvent>(el, "mousedown", (e) => { if (e.button === 1) { e.preventDefault(); if (this.ui.phase === "ready" && this.ui.look !== "off" && this.ui.mode !== "follow" && !this.busy) this.xray(!this.ui.xray); } });
+    on<MouseEvent>(el, "auxclick", (e) => e.preventDefault());
+    on<PointerEvent>(el, "pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 1) return; (document.activeElement as HTMLElement | null)?.blur?.(); if (down || this.ui.mode === "follow") return; down = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), far: false }; try { el.setPointerCapture(e.pointerId); } catch { /* synthetic event */ } });
     on<PointerEvent>(el, "pointermove", (e) => {
       if (!down || e.pointerId !== down.id || this.flight || this.hop) return;
       if (this.ui.look !== "off" && e.pointerType === "mouse") { if (this.ui.look === "free" && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) down.far = true; return; }
@@ -657,6 +679,10 @@ export class Visit {
     if (this.remote) this.track(dt); else if (this.flight) this.fly(dt); else if (this.hop) this.hopping(dt); else if (this.ride) { this.turnEyes(dt); this.riding(dt); this.place(dt); } else { this.turnEyes(dt); if (this.tour) this.walkTour(dt); else if (this.move) this.glide(dt); else this.walk(dt); this.place(dt); }
     this.camera.updateMatrixWorld();
     if (this.camera.matrixWorld.elements.some((v, i) => Math.abs(v - before[i]!) > 1e-5)) this.dirty = 3;
+    if (this.crowd) { // moving people keep the picture alive, at 30 frames a second when nothing else moves
+      const seen = this.crowd.tick(dt, this.camera, this.feet, this.ui.xray || this.xk > 0.35 || this.airborne || !!this.ride, this.ui.storeys[this.ui.storey]?.y ?? this.feet.y);
+      if (seen && !this.dirty && now - this.crowdAt > 30) this.dirty = 1; if (this.dirty) this.crowdAt = now;
+    }
     this.doors(dt);
     const xt = this.ui.xray ? 1 : 0;
     if (this.xk !== xt) { this.xk = xt > this.xk ? Math.min(1, this.xk + dt / 1.3) : Math.max(0, this.xk - dt / 1.3); this.dirty = 3; }
@@ -847,6 +873,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
       const { p, d } = this.lane, off = (p.x - this.feet.x) * -d.z + (p.z - this.feet.z) * d.x, v2 = Math.max(-0.6, Math.min(0.6, off * 1.6)) * Math.min(1, Math.abs(this.speed.y)) * dt;
       dx += -d.z * v2; dz += d.x * v2;
     }
+    if (this.crowd && !this.ui.xray && this.crowd.blocks(this.feet, dx, dz) && (this.shove += dt) < 0.6) return; if (this.shove > 0) this.shove = Math.max(0, this.shove - dt * 0.4); // people stop the visitor for a moment, never for good
     const n = Math.ceil(Math.hypot(dx, dz) / 0.1) || 1;
     for (let i = 0; i < n; i++) { const [ax, az] = this.shut(dx / n, dz / n); if ((!ax && !az) || !(this.through(ax, az) || this.ground!.step(this.feet, ax, az))) break; }
     this.dirty = 3;
@@ -932,9 +959,9 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   }
   useDoor() { if (!this.world || this.ui.xray || this.ui.mode === "follow") return; const x = this.doorAhead(); if (!x) return; const open = x.hold || x.auto; const c = x.center; for (const y of this.world.doors) if (y === x || (Math.hypot(y.center.x - c.x, y.center.z - c.z) < 0.4 && Math.abs(y.base - x.base) < 0.5)) { y.hold = !open; y.auto = false; } this.dirty = 3; } // frame and leaf may be two doors in the file
   /** Which way a door swings now: as designed, or away from the visitor unless there is a wall there. */
-  private side(x: Door): number {
+  private side(x: Door, from: THREE.Vector3 = this.head): number {
     if (x.swing) return x.swing;
-    const n = x.normal, away = (x.center.x - this.head.x) * n.x + (x.center.z - this.head.z) * n.z >= 0 ? 1 : -1, l = x.leaves[0]; if (!l) return away;
+    const n = x.normal, away = (x.center.x - from.x) * n.x + (x.center.z - from.z) * n.z >= 0 ? 1 : -1, l = x.leaves[0]; if (!l) return away;
     const room = (s: number) => { const o = l.group.position.clone().addScaledVector(x.along, l.sign * 0.12).setY(x.base + 1.1).addScaledVector(n, s * 0.12); return this.ground!.cast(o, n.clone().multiplyScalar(s), 0.8)?.distance ?? 0.8; };
     return room(away) < 0.45 && room(-away) > 0.6 ? -away : away;
   }
@@ -973,9 +1000,9 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
       for (const l of x.leaves) l.group.visible = this.xk === 0 && (far < 45 || !!this.flight || !!this.hop) && !(l.whole && x.open > 0.5);
       const roll = !!x.leaves[0]?.roll;
       x.auto = !remote && !x.lift && r < (roll ? 3.2 : 1.9) && (x.auto || (!this.hands && (!x.closet || (r < 1.1 && this.doorAhead() === x)))); // once open by itself, stays so until the visitor leaves
-      const want = (remote ? remote.has(i) : x.hold || x.auto) ? 1 : 0;
+      const guest = this.crowd && !this.ui.xray && !x.lift ? x.guest : undefined, want = (remote?.has(i) || (!remote && (x.hold || x.auto)) || guest) ? 1 : 0;
       if (want === x.open) return;
-      if (x.open === 0) x.side = this.side(x);
+      if (x.open === 0) x.side = this.side(x, guest && !x.hold && !x.auto ? guest : undefined);
       if (want && !x.lift) this.stepBack(x, dt);
       x.open = want ? Math.min(1, x.open + dt * (roll ? 0.62 : 1.9)) : Math.max(0, x.open - dt * (roll ? 0.5 : 1.6)); moved = true;
       for (const l of x.leaves) { const e = ease(x.open); if (l.slide) { l.home ??= l.group.position.clone(); l.group.position.copy(l.home).addScaledVector(l.slide, e); } else if (l.roll) { for (const p of l.roll.parts) { for (let i = 0; i < p.y.length; i++) p.at.setY(i, Math.min(l.roll.top, p.y[i]! + x.open * l.roll.rise)); p.at.needsUpdate = true; } } else if (l.flap) l.group.quaternion.setFromAxisAngle(l.flap, e * (x.gate ? 1.5 : 1.66)); else if (l.rest !== undefined) l.group.rotation.y = l.rest * (1 - e); else if (!l.whole) l.group.rotation.y = e * 1.5 * l.sign * x.side; }
@@ -1008,7 +1035,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   }
 
   dispose() {
-    this.lookOff(); this.dead = true; this.cabin?.dispose(); this.avatar?.dispose(); for (const f of this.offs) f();
+    this.lookOff(); this.dead = true; this.cabin?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
     const r = this.o.renderer, s = this.saved;
     this.ao?.dispose(); this.composer?.dispose(); this.env?.dispose(); this.pmrem.dispose();
     this.scene.traverse((x) => (x as THREE.Mesh).geometry?.dispose());

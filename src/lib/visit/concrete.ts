@@ -1,6 +1,7 @@
 // Fair-faced concrete: cloudy grey without formwork joints, with tie holes, air bubbles
 // and faint runs of water. Worked out pixel by pixel from noise that repeats without seams; nothing is downloaded.
 import * as THREE from "three";
+import { lasting } from "./finishes";
 
 export const CONCRETE_TILE = 2.44;
 const S = 1024;
@@ -33,9 +34,9 @@ export function concreteMaps(): { map: THREE.Texture; bump: THREE.Texture } {
   for (let i = 0; i < 5200; i++) { const x = rnd() * S, y = rnd() * S; if (crowd(x, y) < rnd() * 1.5 - 0.75) continue; const b = rnd() ** 5; pit(x, y, 0.35 + b * 2.7, 0.07 + b * 0.13, 0.25 + b * 0.6); }
   for (const x of [0.12, 0.38, 0.62, 0.88]) for (const y of [0.17, 0.5, 0.83]) { const cx = x * S, cy = y * S; for (let r = 11; r > 5; r--) pit(cx, cy, r, 0.004, 0); pit(cx, cy, 4.6, 0.2, 1); } // tie holes, 2.5 cm
   const make = (px: (k: number) => [number, number, number], srgb: boolean) => {
-    const c = document.createElement("canvas"); c.width = c.height = S; const g = c.getContext("2d")!, im = g.createImageData(S, S);
+    const c = document.createElement("canvas"); c.width = c.height = S; const g = c.getContext("2d", { willReadFrequently: true })!, im = g.createImageData(S, S);
     for (let k = 0; k < S * S; k++) { const [r, q, b] = px(k); im.data[k * 4] = r; im.data[k * 4 + 1] = q; im.data[k * 4 + 2] = b; im.data[k * 4 + 3] = 255; }
-    g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(1 / CONCRETE_TILE, 1 / CONCRETE_TILE); return t;
+    g.putImageData(im, 0, 0); const t = lasting(g); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(1 / CONCRETE_TILE, 1 / CONCRETE_TILE); return t;
   };
   return { map: make((k) => { const l = 0.525 + tone[k]! * 1.1; return [l * 251, l * 255, l * 254]; }, true), bump: make((k) => { const h = 175 + high[k]! * 95; return [h, h, h]; }, false) };
 }

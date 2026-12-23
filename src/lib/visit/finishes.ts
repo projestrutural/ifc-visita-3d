@@ -10,6 +10,7 @@ export type Kind =
 export type Layer = "arch" | "struct" | "mep";
 export type FloorFinish = "porcelain" | "porcelainGrey" | "marble" | "granite" | "wood" | "woodDark" | "herringbone" | "cement" | "vinyl" | "carpet";
 export type WallFinish = "white" | "sand" | "grey" | "green" | "blue" | "terracotta" | "graphite" | "brick" | "slats" | "tile" | "cementWall" | "marbleWall";
+export type DoorFinish = "veneer" | "oak" | "walnut" | "white" | "grey" | "graphite" | "blue" | "green" | "wine" | "steel" | "slats";
 export type CeilingFinish = "plaster" | "modular" | "woodSlats" | "concrete" | "grey" | "black";
 
 /** `dot` = colour of the sample in the menu; `tex` = picture used, white plaster when there is none; `gloss` = roughness */
@@ -29,6 +30,13 @@ export const WALLS: Record<WallFinish, Finish> = {
 export const CEILINGS: Record<CeilingFinish, Finish> = {
   plaster: { label: "Gesso branco", dot: "#f7f6f3", color: "#f7f6f3" }, modular: { label: "Forro modular", dot: "#e9e9e5", tex: "modular" }, woodSlats: { label: "Ripado de madeira", dot: "#8f6a48", tex: "slats", gloss: 0.6 },
   concrete: { label: "Concreto aparente", dot: "#9b9993", tex: "cement", color: "#d9d7d2" }, grey: { label: "Cinza", dot: "#b9bcbe", color: "#b9bcbe" }, black: { label: "Preto", dot: "#2b2d30", color: "#2b2d30" },
+};
+
+export const DOORS: Record<DoorFinish, Finish & { metal?: number }> = {
+  veneer: { label: "Madeira natural", dot: "#a9835f", tex: "veneer", gloss: 0.55 }, oak: { label: "Carvalho claro", dot: "#cdb18a", tex: "oak", gloss: 0.6 }, walnut: { label: "Nogueira", dot: "#5b3f2c", tex: "walnut", gloss: 0.5 },
+  white: { label: "Branco", dot: "#f1f0ed", color: "#f1f0ed", gloss: 0.42 }, grey: { label: "Cinza", dot: "#a4a8ab", color: "#a4a8ab", gloss: 0.42 }, graphite: { label: "Grafite", dot: "#3b3e42", color: "#3b3e42", gloss: 0.4 },
+  blue: { label: "Azul", dot: "#3d5a78", color: "#3d5a78", gloss: 0.42 }, green: { label: "Verde", dot: "#5f7d68", color: "#5f7d68", gloss: 0.42 }, wine: { label: "Vinho", dot: "#6d2c34", color: "#6d2c34", gloss: 0.42 },
+  steel: { label: "Aço escovado", dot: "#a9b1b8", tex: "brushed", gloss: 0.34, metal: 0.8 }, slats: { label: "Ripado de madeira", dot: "#8f6a48", tex: "slats", gloss: 0.6 },
 };
 
 export const layerOf = (k: Kind): Layer => (k === "mep" ? "mep" : k === "concrete" || k === "steel" ? "struct" : "arch");
@@ -85,11 +93,16 @@ export function kindOf(m: ElementMeta, model: Layer, structured = false): Kind |
   return "generic";
 }
 
-function canvas(size: number, paint: (g: CanvasRenderingContext2D, s: number, rnd: () => number) => void): THREE.CanvasTexture {
+/** The drawing kept as plain numbers: when the graphics card resets, canvases come back empty and everything painted from them would turn black. */
+export function lasting(g: CanvasRenderingContext2D): THREE.DataTexture {
+  const { width: w, height: h } = g.canvas, t = new THREE.DataTexture(new Uint8Array(g.getImageData(0, 0, w, h).data.buffer), w, h, THREE.RGBAFormat);
+  t.flipY = true; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; g.canvas.width = g.canvas.height = 0; return t;
+}
+function canvas(size: number, paint: (g: CanvasRenderingContext2D, s: number, rnd: () => number) => void): THREE.Texture {
   const c = document.createElement("canvas"); c.width = c.height = size;
   let a = 1234567; const rnd = () => ((a = (a * 16807) % 2147483647) - 1) / 2147483646; // same picture on every device
-  paint(c.getContext("2d")!, size, rnd);
-  const t = new THREE.CanvasTexture(c);
+  const g = c.getContext("2d", { willReadFrequently: true })!; paint(g, size, rnd);
+  const t = lasting(g);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -103,10 +116,14 @@ const cloud = (g: CanvasRenderingContext2D, s: number, rnd: () => number, n: num
     }
   }
 };
-type TexName = "porcelain" | "porcelainGrey" | "marble" | "granite" | "wood" | "herringbone" | "cement" | "vinyl" | "carpet" | "brick" | "slats" | "tile" | "modular" | "plaster" | "grass" | "veneer" | "steel" | "sheet" | "clay";
+type TexName = "porcelain" | "porcelainGrey" | "marble" | "granite" | "wood" | "herringbone" | "cement" | "vinyl" | "carpet" | "brick" | "slats" | "tile" | "modular" | "plaster" | "grass" | "veneer" | "oak" | "walnut" | "brushed" | "steel" | "sheet" | "clay";
 const speck = (g: CanvasRenderingContext2D, s: number, r: () => number, n: number, cols: string[], size: number) => { for (let i = 0; i < n; i++) { g.fillStyle = cols[Math.floor(r() * cols.length)]!; const k = size * (0.4 + r()); g.fillRect(r() * s, r() * s, k, k * (0.6 + r() * 0.8)); } };
 const veins = (g: CanvasRenderingContext2D, s: number, r: () => number, n: number, col: (a: number) => string) => { for (let i = 0; i < n; i++) { const y0 = r() * s, slope = Math.round(r() * 2 - 1) * s, a = 12 + r() * 40, f = 1 + Math.floor(r() * 3), ph = r() * 6.28, w = 0.6 + r() * r() * 5; g.strokeStyle = col(0.08 + r() * 0.24); g.lineWidth = w; for (const d of [-s, 0, s]) { g.beginPath(); for (let k = 0; k <= 60; k++) { const u = k / 60; g.lineTo(u * s, y0 + d + slope * u + Math.sin(u * 6.2832 * f + ph) * a + Math.sin(u * 6.2832 * (f + 4) + ph * 2) * a * 0.22); } g.stroke(); } } };
 const grid = (g: CanvasRenderingContext2D, s: number, n: number, col: string, w: number) => { g.strokeStyle = col; g.lineWidth = w; for (let i = 0; i <= n; i++) { const p = (i / n) * s; g.beginPath(); g.moveTo(p, 0); g.lineTo(p, s); g.moveTo(0, p); g.lineTo(s, p); g.stroke(); } };
+/** Continuous vertical grain, for doors. */
+const grain = (base: string, dark: string, light: string) => canvas(512, (g, s, r) => { g.fillStyle = base; g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 260; i++) { const x = r() * s, a = r() * 9, f = 1 + Math.floor(r() * 2), ph = r() * 6.28; g.strokeStyle = r() < 0.6 ? `rgba(${dark},${0.04 + r() * 0.13})` : `rgba(${light},${0.05 + r() * 0.1})`; g.lineWidth = 0.8 + r() * 2.4; for (const d of [-s, 0, s]) { g.beginPath(); for (let k = 0; k <= 32; k++) g.lineTo(x + d + Math.sin((k / 32) * 6.2832 * f + ph) * a, (k / 32) * s); g.stroke(); } }
+});
 /** Texture and the metres one tile covers. */
 const TEX: Record<TexName, () => [THREE.Texture, number]> = {
   porcelainGrey: () => [canvas(1024, (g, s, r) => { g.fillStyle = "#8b8d8e"; g.fillRect(0, 0, s, s); cloud(g, s, r, 120, "rgba(82,86,88,0.12)", "rgba(190,192,192,0.10)", 220); grid(g, s, 2, "rgba(60,62,64,0.6)", 3); }), 1.8],
@@ -160,6 +177,8 @@ const TEX: Record<TexName, () => [THREE.Texture, number]> = {
     g.fillStyle = "#a9835f"; g.fillRect(0, 0, s, s);
     for (let i = 0; i < 260; i++) { const x = r() * s, a = r() * 9, f = 1 + Math.floor(r() * 2), ph = r() * 6.28; g.strokeStyle = r() < 0.6 ? `rgba(74,46,24,${0.04 + r() * 0.13})` : `rgba(224,190,150,${0.05 + r() * 0.1})`; g.lineWidth = 0.8 + r() * 2.4; for (const d of [-s, 0, s]) { g.beginPath(); for (let k = 0; k <= 32; k++) g.lineTo(x + d + Math.sin((k / 32) * 6.2832 * f + ph) * a, (k / 32) * s); g.stroke(); } }
   }), 1.3],
+  oak: () => [grain("#cdb18a", "128,92,54", "244,226,196"), 1.3], walnut: () => [grain("#5f4330", "30,17,9", "150,110,78"), 1.3],
+  brushed: () => [canvas(512, (g, s, r) => { g.fillStyle = "#c3c9ce"; g.fillRect(0, 0, s, s); for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${r() < 0.5 ? "96,104,112" : "246,249,252"},${0.03 + r() * 0.07})`; g.fillRect(r() * s, 0, 0.6 + r() * 1.6, s); } }), 0.8],
   cement: () => [canvas(1024, (g, s, r) => { g.fillStyle = "#a9a7a2"; g.fillRect(0, 0, s, s); cloud(g, s, r, 240, "rgba(96,94,90,0.10)", "rgba(214,212,206,0.12)", 230); }), 4],
   sheet: () => [canvas(512, (g, s, r) => { // trapezoidal metal sheet, ribs every 25 cm running down the slope
     const n = 4, w = s / n; g.fillStyle = "#c3c9cd"; g.fillRect(0, 0, s, s);
@@ -193,7 +212,7 @@ export class Finishes {
   readonly mats: Record<Kind, THREE.MeshStandardMaterial>;
   readonly ground: THREE.MeshStandardMaterial;
   floor: FloorFinish = "porcelain";
-  wall: WallFinish = "white"; ceiling: CeilingFinish = "plaster";
+  wall: WallFinish = "white"; ceiling: CeilingFinish = "plaster"; door: DoorFinish = "veneer";
   /** What a horizontal face shows when seen from the other side: from below it is always ceiling, however the file drew it. */
   private readonly under = { cMap: { value: null as THREE.Texture | null }, cCol: { value: new THREE.Color() }, cRep: { value: 1 }, cRough: { value: 1 } };
   private readonly cache = new Map<string, THREE.Texture>();
@@ -241,6 +260,7 @@ export class Finishes {
     if (!t) { const [x, m] = TEX[k](); x.repeat.set(1 / m, 1 / m); t = x; this.cache.set(k, t); }
     return t;
   }
+  setDoor(door: DoorFinish) { this.door = door; const f = DOORS[door], m = this.mats.door; m.map = this.tex(f.tex ?? "plaster"); m.color.set(f.color ?? "#ffffff"); m.roughness = f.gloss ?? 0.5; m.metalness = f.metal ?? 0; m.needsUpdate = true; }
   set(floor: FloorFinish, wall: WallFinish, ceiling: CeilingFinish) {
     this.floor = floor; this.wall = wall; this.ceiling = ceiling;
     const put = (k: "floor" | "wall" | "ceiling", f: Finish, rough: number) => { for (const m of [this.mats[k], this.veil.get(k)]) if (m) { m.map = this.tex(f.tex ?? "plaster"); m.color.set(f.color ?? "#ffffff"); m.roughness = f.gloss ?? rough; m.needsUpdate = true; } };
