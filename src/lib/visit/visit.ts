@@ -212,7 +212,7 @@ export class Visit {
   private firstPlace(site: SiteHint): Pick<VisitUi, "sun" | "known" | "site" | "day"> {
     // 42.36 N, 71.06 W is Boston, what Revit writes when nobody set the location.
     const real = site.lat !== undefined && site.lon !== undefined && Math.hypot(site.lat - 42.36, site.lon + 71.06) > 0.4, hint: SiteHint = real ? site : { north: site.north };
-    const sun: SunPlace = { name: real ? "Local informado no IFC" : "", lat: real ? site.lat! : -23.55, lon: real ? site.lon! : -46.63, tz: real ? Math.round(site.lon! / 15) : -3, date: today(), north: site.north ?? 0 };
+    const sun: SunPlace = { name: real ? "Local informado no IFC" : "", lat: real ? site.lat! : -23.55, lon: real ? site.lon! : -46.63, tz: !real || (site.lat! > -34 && site.lat! < 6 && site.lon! > -54 && site.lon! < -34) /* eastern Brazil keeps Brasília time */ ? -3 : Math.round(site.lon! / 15), date: today(), north: site.north ?? 0 };
     return { sun, known: real, site: hint, day: this.dayOf(sun, 10) };
   }
   private dayOf(sun: SunPlace, hour: number) { const d = daylight(sun) ?? { rise: 0, set: 24 }, p = sunAt(sun, hour); return { rise: d.rise, set: d.set, alt: p.alt, az: p.az }; }

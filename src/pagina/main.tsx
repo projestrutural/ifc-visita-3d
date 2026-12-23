@@ -8,6 +8,7 @@ import type { IfcHints } from "@app/lib/visit/door-hints";
 import { disciplineOf, visitShows, type Layer } from "@app/lib/visit/finishes";
 import { matched, overlap, shift, standing, type Standing } from "@app/lib/visit/align";
 import { getTour, TOUR_VERSION, type Tour, type TourModel } from "@app/lib/visit/tour-link";
+import { placeOf } from "@app/lib/visit/solar";
 import workerUrl from "./convert.worker?worker&url";
 import "@app/styles.css";
 import "./page.css";
@@ -148,7 +149,7 @@ function App() {
   useEffect(() => {
     if (!visiting) return;
     let off = false; const L = live.current; L.t0 = performance.now(); L.prep = 0; L.gaps = []; L.air = []; L.visit = null;
-    viewer.current!.startVisit(input.current!, ((l) => { inside.current = new Set(l.map((x) => x.id)); joining.current = false; setJoin(null); return l.map(forVisit); })(all.current.filter((x) => x.meta && !x.empty && !x.far)), { site: tour?.site ?? { ...Object.assign({}, ...all.current.map((x) => x.hints?.site ?? {}).reverse()) }, people: (n) => bytesOf(`pessoas/${n}`), onUi: (u) => { if (off) return; if (u.phase === "ready" && !L.prep) L.prep = performance.now() - L.t0; setUi(u); } })
+    viewer.current!.startVisit(input.current!, ((l) => { inside.current = new Set(l.map((x) => x.id)); joining.current = false; setJoin(null); return l.map(forVisit); })(all.current.filter((x) => x.meta && !x.empty && !x.far)), { site: tour?.site ?? placeOf(all.current.filter((x) => x.meta).map((x) => ({ site: x.hints?.site, arch: x.layer === "arch" }))), people: (n) => bytesOf(`pessoas/${n}`), onUi: (u) => { if (off) return; if (u.phase === "ready" && !L.prep) L.prep = performance.now() - L.t0; setUi(u); } })
       .then((v) => { if (!off) { setVisit(v); L.visit = v; } }).catch((e) => { setError(`A visita não abriu: ${e instanceof Error ? e.message : e}`); setVisiting(false); });
     // Smoothness: time between frames, only while the picture is moving.
     let last = 0, pose = "";

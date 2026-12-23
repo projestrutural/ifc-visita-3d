@@ -37,3 +37,11 @@ export function sunVector(p: SunPlace, hour: number): [number, number, number] {
 /** Direction of true north on the ground, in scene axes. */
 export const northVector = (north: number): [number, number] => [Math.sin(north * R), -Math.cos(north * R)];
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+/** What programs write when nobody set the place: Boston (Revit) and Brasília (Revit in Portuguese). */
+const unset = (lat?: number, lon?: number) => lat === undefined || lon === undefined || Math.hypot(lat - 42.36, lon + 71.06) < 0.4 || Math.hypot(lat + 15.8667, lon + 47.9167) < 0.002;
+/** One place for models that disagree: the first that somebody really set, architecture before the others. Its north comes along. */
+export function placeOf<T extends { lat?: number; lon?: number; north?: number }>(l: { site?: T; arch: boolean }[]): { lat?: number; lon?: number; north?: number } {
+  const s = [...l.filter((x) => x.arch), ...l.filter((x) => !x.arch)].flatMap((x) => (x.site ? [x.site] : [])), real = s.find((x) => !unset(x.lat, x.lon));
+  return real ? { ...real, north: real.north ?? s.find((x) => x.north)?.north } : { north: s.find((x) => x.north)?.north };
+}
