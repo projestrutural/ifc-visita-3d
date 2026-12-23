@@ -8,6 +8,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { disciplineOf, Finishes, repaint, type ConcreteFinish, type PaletteName, type SteelFinish, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish } from "./finishes";
+import { Orbit, type OrbitUi } from "./orbit";
 import { skins, weave, type Slot } from "./textures";
 import { City, saveCityKey, type CityMode, type CityPlace } from "./city";
 import { buildWorld, masses, terrain, type Block, type Door, type Mass, type VisitSource, type World } from "./world";
@@ -26,7 +27,7 @@ export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pi
 interface TourLeg { p: THREE.Vector3[]; pass?: boolean; stair?: boolean; see?: "way" | "stop"; ride?: { lift: Lift; from: number; to: number } }
 /** `x`: seconds of X-ray left. `done`: no more legs will come. */
 interface Tour { legs: TourLeg[]; leg: number; at: number; turn: number; v: number; x: number; done: boolean }
-export interface VisitUi { /** finish of the doors */ leaf: DoorFinish; concrete: ConcreteFinish; steel: SteelFinish; /** colours of the structure by function */ palette: PaletteName; /** photographed texture in use, by element */ skin: Partial<Record<Slot, string>>; /** one on its way */ dressing: string | null; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "follow"; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what stands around the building. `place`: its coordinates are known; `key`: there is a key for the photorealistic city; `wait`: the opening waits for it */ city: { mode: CityMode; state: City["state"]; note: string; credit: string; place: boolean; key: boolean; wait: boolean; lift: number; free: number }; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
+export interface VisitUi { /** finish of the doors */ leaf: DoorFinish; concrete: ConcreteFinish; steel: SteelFinish; /** colours of the structure by function */ palette: PaletteName; /** photographed texture in use, by element */ skin: Partial<Record<Slot, string>>; /** one on its way */ dressing: string | null; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "fly" | "follow"; /** the flight round the building */ orbit: OrbitUi | null; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what stands around the building. `place`: its coordinates are known; `key`: there is a key for the photorealistic city; `wait`: the opening waits for it */ city: { mode: CityMode; state: City["state"]; note: string; credit: string; place: boolean; key: boolean; wait: boolean; lift: number; free: number }; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
 export interface VisitOptions { renderer: THREE.WebGLRenderer; host: HTMLElement; sources: VisitSource[]; origin: THREE.Vector3; from: { position: THREE.Vector3; target: THREE.Vector3 }; /** place and north read from the IFC */ site?: SiteHint; /** the building was put on the map in IFC Merger: the neighbourhood comes by itself */ map?: { x?: number; y?: number; zero?: number }; /** where the files of the people come from, when not from the site itself */ people?: PeopleFile; onUi: (u: VisitUi) => void; onState?: (s: VisitState) => void; start?: VisitState; following?: boolean }
 
 /** Triangles for a phone, twice as many when it says it has memory to spare. Half of them are for structure and services. */
@@ -100,7 +101,7 @@ export class Visit {
     this.sky.scale.setScalar(1200); this.sky.userData["noAO"] = true;
     this.scene.add(this.sky, this.hemi, this.sun, this.sun.target, this.lamp);
     this.sun.castShadow = true; this.sun.shadow.mapSize.setScalar(phone ? 1024 : 4096); this.sun.shadow.normalBias = 0.03; this.sun.shadow.bias = -0.0002;
-    this.ui = { phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", concrete: "form", steel: "primer", palette: "vivid", skin: {}, dressing: null, crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, city: { mode: "none", state: "off", note: "", credit: "", place: false, key: false, wait: false, lift: 0, free: 3 }, ...this.firstPlace(o.site ?? {}) };
+    this.ui = { phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", orbit: null, planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", concrete: "form", steel: "primer", palette: "vivid", skin: {}, dressing: null, crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, city: { mode: "none", state: "off", note: "", credit: "", place: false, key: false, wait: false, lift: 0, free: 3 }, ...this.firstPlace(o.site ?? {}) };
     this.bind(input); r.domElement.addEventListener("webglcontextrestored", this.relight); this.offs.push(() => r.domElement.removeEventListener("webglcontextrestored", this.relight));
   }
 
@@ -163,7 +164,7 @@ export class Visit {
     const phone = matchMedia("(pointer: coarse)").matches, all = [...this.o.sources, ...sources];
     const n = await buildWorld(sources, this.fin, phone ? ROOMY : 6e6, progress, () => !this.dead, { bearing: w.bearing, structured: all.some((s) => (s.layer ?? disciplineOf(s.meta)) === "struct") });
     if (!n || this.dead) return false;
-    while (this.busy || this.flight) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; } // not in the middle of a flight or in the lift
+    while (this.busy || this.flight || this.orbit) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; } // not in the middle of a flight or in the lift
     this.o.sources.push(...sources); if (!n.blocks.length) return false;
     const bare = !w.doors.length && n.doors.length > 0, deep = bare || n.blocks.some((b) => b.kind === "site" || (b.kind === "floor" && b.box.min.y < w.groundY - 1.5));
     w.blocks.push(...n.blocks); w.doors.push(...n.doors); w.box.union(n.box); w.root.add(n.root);
@@ -180,7 +181,7 @@ export class Visit {
   /** Takes a model out of the visit. The last one cannot leave. */
   async exclude(id: string): Promise<boolean> {
     const w = this.world, g = this.ground; if (!w || !g || this.dead) return false;
-    while (this.busy || this.flight) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; }
+    while (this.busy || this.flight || this.orbit) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; }
     const left = this.o.sources.filter((s) => s.id !== id); if (!left.length || left.length === this.o.sources.length) return false;
     this.stopTour(); this.move = null; this.o.sources.splice(0, this.o.sources.length, ...left);
     const out = new Set(w.blocks.filter((b) => b.src === id)), shapes = new Set([...out].map((b) => b.geometry)), away = w.doors.filter((d) => d.src === id);
@@ -383,7 +384,7 @@ export class Visit {
   // ---- map -----------------------------------------------------------------------------------------------------
   private readonly plans = new Map<number, Promise<FloorPlan | null>>();
   /** Where the visitor is, for the marker on the map. */
-  where() { const p = this.hop?.now ?? (this.flight ? this.camera.position : this.head); return { x: p.x, z: p.z, yaw: this.yaw }; }
+  where() { const p = this.hop?.now ?? (this.flight || this.orbit ? this.camera.position : this.head); return { x: p.x, z: p.z, yaw: this.yaw }; }
   floorPlan(i: number): Promise<FloorPlan | null> {
     const w = this.world, s = w?.storeys[i]; if (!w || !s) return Promise.resolve(null);
     let p = this.plans.get(i); if (!p) this.plans.set(i, (p = drawFloor(w, i, s.name, s.y, this.front(w), () => !this.dead)));
@@ -490,7 +491,7 @@ export class Visit {
 
   // ---- commands ------------------------------------------------------------------------------------------------
   hour(h: number) { this.set({ hour: h, day: this.dayOf(this.ui.sun, h) }); this.setHour(h); }
-  xray(on: boolean, /** by the guided tour, which also puts it back */ self = false) { if (this.ride) return;
+  xray(on: boolean, /** by the guided tour, which also puts it back */ self = false) { if (this.orbit) this.grounded(); if (this.ride) return;
     if (!self && this.tour) this.tour.x = 0;
     this.set({ xray: on }); const g = this.ground; if (!g) return;
     g.furniture(!on); g.ghost = on; this.lane = null;
@@ -553,7 +554,7 @@ export class Visit {
     this.set({ look: "off" });
   }
   private glance(dx: number, dy: number) {
-    if (this.flight || this.hop || this.remote || Math.abs(dx) > 400 || Math.abs(dy) > 400) return; // some browsers send one wild jump
+    if (this.flight || this.hop || this.orbit || this.remote || Math.abs(dx) > 400 || Math.abs(dy) > 400) return; // some browsers send one wild jump
     if (!dx && !dy) return;
     if (this.tour) this.stopTour();
     this.wantYaw -= dx * 0.0022; this.wantPitch = Math.max(-1.35, Math.min(1.35, this.wantPitch - dy * 0.0022));
@@ -582,10 +583,28 @@ export class Visit {
     if (p) this.stand(p);
     this.set(p ? { veil: false, storey: i } : { veil: false });
   }
-  private stopTour() { if (this.tour || this.ui.planning || this.ui.mode === "tour") { const x = this.tour?.x; this.tour = null; if (x) this.xray(false); this.set({ mode: "walk", planning: false }); } }
+  private orbit: Orbit | null = null; private back: { p: THREE.Vector3; yaw: number; pitch: number } | null = null; private leaving = false;
+  /** Aerial flight round the building, on and off. The visitor comes back to where he was. */
+  async overfly() {
+    if (this.orbit) { if (this.leaving) return; this.leaving = true; this.set({ veil: true }); await new Promise((ok) => setTimeout(ok, 280)); this.leaving = false; if (this.dead) return; this.grounded(); this.set({ veil: false }); return; }
+    if (this.busy || !this.world || !this.entry || this.remote || this.leaving) return; if (this.flight) this.skip(); this.stopTour(); this.move = null; this.lookOff(); if (this.ui.xray) this.xray(false);
+    this.leaving = true; this.set({ veil: true }); await new Promise((ok) => setTimeout(ok, 280)); this.leaving = false; if (this.dead || this.remote || !this.world) return; if (this.busy) { this.set({ veil: false }); return; }
+    this.back = { p: this.feet.clone(), yaw: this.yaw, pitch: this.pitch }; this.speed.set(0, 0); this.keys.clear(); if (this.avatar) this.avatar.root.visible = false;
+    this.orbit = new Orbit(this.world, this.entry.body, Math.atan2(this.entry.out.z, this.entry.out.x) - 0.6, (x, z) => this.city?.top(x, z) ?? null); this.thinAt.x = this.shadowAt.x = 1e9; this.set({ mode: "fly", orbit: { ...this.orbit.ui }, veil: false });
+  }
+  setOrbit(p: Partial<Pick<OrbitUi, "height" | "dist" | "turn" | "paused">>) { const o = this.orbit; if (!o) return; o.set(p); this.set({ orbit: { ...o.ui } }); }
+  /** Ends the flight at once. */
+  private grounded() { const b = this.back; if (!this.orbit) return; this.orbit = null; this.back = null; this.gaps.length = 0; this.thinAt.x = this.shadowAt.x = this.indoorAt.x = 1e9; if (b) this.stand(b.p, b.yaw, b.pitch); this.set({ mode: this.remote ? "follow" : "walk", orbit: null }); }
+  private circle(dt: number) {
+    const o = this.orbit!, { p, to, moving } = o.tick(dt, performance.now()), a = this.aim(to, p); this.camera.position.copy(p); this.camera.rotation.set(a.pitch, a.yaw, 0); this.yaw = a.yaw; if (moving) this.dirty = 3;
+  }
+  private stopTour() { if (this.orbit) this.grounded(); if (this.tour || this.ui.planning || this.ui.mode === "tour") { const x = this.tour?.x; this.tour = null; if (x) this.xray(false); this.set({ mode: "walk", planning: false }); } }
   /** The visitor took over: whatever was moving by itself stops. */
   private manual() { if (this.ride) return; this.move = null; if (this.flight) this.skip(); this.stopTour(); }
+  /** A click or tap on the scene, before anything else: true when it was used (it closed a menu, say). */
+  onTap: (() => boolean) | null = null;
   async guide() {
+    if (this.orbit) this.grounded();
     if (this.tour || this.ui.planning) { this.stopTour(); return; }
     if (this.busy) return;
     if (this.flight) this.skip();
@@ -651,7 +670,7 @@ export class Visit {
   follow(s: VisitState | null) {
     if (!s) { this.remote = null; if (this.ui.mode === "follow") { this.land(); this.set({ mode: "walk" }); } return; }
     const first = !this.remote; this.remote = s;
-    if (this.ui.mode !== "follow") { this.flight = null; this.move = null; this.tour = null; this.set({ mode: "follow", planning: false }); }
+    if (this.ui.mode !== "follow") { this.orbit = null; this.back = null; this.flight = null; this.move = null; this.tour = null; this.set({ mode: "follow", planning: false }); }
     if (this.world) { this.apply(s); if (first) this.jump(s); }
   }
   private eye(s: VisitState) { const o = this.o.origin; return new THREE.Vector3(s.p[0] + o.x, s.p[2] + o.y, -s.p[1] + o.z); }
@@ -695,6 +714,7 @@ export class Visit {
     on<PointerEvent>(el, "pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 1) return; (document.activeElement as HTMLElement | null)?.blur?.(); if (down || this.ui.mode === "follow") return; down = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), far: false }; try { el.setPointerCapture(e.pointerId); } catch { /* synthetic event */ } });
     on<PointerEvent>(el, "pointermove", (e) => {
       if (!down || e.pointerId !== down.id || this.flight || this.hop) return;
+      if (this.orbit) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (!down.far && Math.hypot(dx, dy) < 5) return; down.far = true; down.x = e.clientX; down.y = e.clientY; this.orbit.drag(dx * 0.005, dy * 0.12 * Math.max(1, this.orbit.ui.dist / 120)); this.set({ orbit: { ...this.orbit.ui } }); return; }
       if (this.ui.look !== "off" && e.pointerType === "mouse") { if (this.ui.look === "free" && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) down.far = true; return; }
       const dx = e.clientX - down.x, dy = e.clientY - down.y;
       if (!down.far && Math.hypot(dx, dy) < 5) return;
@@ -705,10 +725,13 @@ export class Visit {
       down.x = e.clientX; down.y = e.clientY; this.dirty = 3;
     });
     const up = (e: PointerEvent) => { if (!down || e.pointerId !== down.id) return; const d = down; down = null; this.dragging = false; if (e.type === "pointerup" && !d.far && performance.now() - d.t < 500) {
+      if (this.onTap?.()) return;
+      if (this.orbit) { this.setOrbit({ paused: !this.orbit.ui.paused }); return; }
       if (e.pointerType === "mouse" && e.button === 0 && this.ui.look === "off" && !this.hop) { if (this.flight) this.skip(); this.stopTour(); this.lookOn(); return; } // first click takes the mouse, the next ones walk
       const r = el.getBoundingClientRect(); this.go(this.ui.look === "lock" ? { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 } : e, el);
     } };
     on(el, "pointerup", up); on(el, "pointercancel", up);
+    on<WheelEvent>(el, "wheel", (e) => { if (!this.orbit) return; e.preventDefault(); this.setOrbit({ dist: Math.round(this.orbit.ui.dist * Math.exp(Math.sign(e.deltaY) * 0.08)) }); });
     on<Event>(el, "contextmenu", (e) => e.preventDefault());
     const MOVE = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
     on<KeyboardEvent>(window, "keydown", (e) => {
@@ -717,9 +740,11 @@ export class Visit {
       if (this.ui.mode === "follow" || this.ui.phase !== "ready") return;
       if (e.code === "Space") {
         if (t?.matches?.("button:focus-visible")) return; // a button reached with Tab keeps its own space bar
+        if (this.orbit) { e.preventDefault(); if (!e.repeat) this.setOrbit({ paused: !this.orbit.ui.paused }); return; }
         e.preventDefault(); if (t?.tagName === "BUTTON") t.blur(); if (!e.repeat) { const n = this.near; if (!n) this.useDoor(); else if (n.lift.stops.length === 2) this.lift(1 - n.at); else this.lookOff(); } return;
       }
       if (this.near && /^(Digit|Numpad)[1-9]$/.test(e.code)) { this.lift(+e.code.slice(-1) - 1); return; }
+      if (this.orbit && MOVE.has(e.code)) { e.preventDefault(); const k = e.code; if (/Left|KeyA/.test(k)) this.orbit.drag(-0.06, 0); else if (/Right|KeyD/.test(k)) this.orbit.drag(0.06, 0); else this.orbit.drag(0, (/Up|KeyW/.test(k) ? 0.02 : -0.02) * this.orbit.ui.dist); this.set({ orbit: { ...this.orbit.ui } }); return; }
       if (e.code === "KeyV" && !e.repeat && !e.ctrlKey && !e.metaKey) { this.behind(!this.ui.third); return; }
       if (MOVE.has(e.code)) { e.preventDefault(); if (!e.repeat) this.manual(); this.keys.add(e.code); this.dirty = 3; }
       else if (e.key === "Shift" || e.key === "Control") this.keys.add(e.key); else if (e.code === "KeyZ" && !e.ctrlKey && !e.metaKey) this.keys.add(e.code);
@@ -754,12 +779,12 @@ export class Visit {
     const now = performance.now(), gap = now - this.last, dt = Math.min(gap / 1000, 0.1); this.last = now;
     const W = this.o.host.clientWidth || 1, H = this.o.host.clientHeight || 1;
     if (W !== this.w || H !== this.h) {
-      this.w = W; this.h = H; this.o.renderer.setSize(W, H, false); this.camera.aspect = W / H; this.camera.fov = W < H ? 78 : 68; this.camera.updateProjectionMatrix();
+      this.w = W; this.h = H; if (this.o.renderer.getPixelRatio() !== this.ratio()) this.o.renderer.setPixelRatio(this.ratio()); this.o.renderer.setSize(W, H, false); this.camera.aspect = W / H; this.camera.fov = W < H ? 78 : 68; this.camera.updateProjectionMatrix();
       this.composer?.setPixelRatio(this.o.renderer.getPixelRatio()); this.composer?.setSize(W, H); this.dirty = 3;
     }
     if (!this.world || !this.ground) return;
     const before = this.camera.matrixWorld.elements.slice();
-    if (this.remote) this.track(dt); else if (this.flight) this.fly(dt); else if (this.hop) this.hopping(dt); else if (this.ride) { this.turnEyes(dt); this.riding(dt); this.place(dt); } else { this.turnEyes(dt); if (this.tour) this.walkTour(dt); else if (this.move) this.glide(dt); else this.walk(dt); this.place(dt); }
+    if (this.remote) this.track(dt); else if (this.orbit) this.circle(dt); else if (this.flight) this.fly(dt); else if (this.hop) this.hopping(dt); else if (this.ride) { this.turnEyes(dt); this.riding(dt); this.place(dt); } else { this.turnEyes(dt); if (this.tour) this.walkTour(dt); else if (this.move) this.glide(dt); else this.walk(dt); this.place(dt); }
     this.camera.updateMatrixWorld();
     if (this.camera.matrixWorld.elements.some((v, i) => Math.abs(v - before[i]!) > 1e-5)) this.dirty = 3;
     if (this.crowd) { // moving people keep the picture alive, at 30 frames a second when nothing else moves
@@ -798,12 +823,12 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     else if (mid < 20 && this.level < this.cap) this.grade((this.level + 1) as 1 | 2);
   }
   /** Opening flight or relocation: the camera is up in the air. */
-  get airborne() { return !!this.flight || !!this.hop; }
+  get airborne() { return !!this.flight || !!this.hop || !!this.orbit; }
   private grade(l: 0 | 1 | 2) {
     this.level = l; this.gaps = [];
     if (l === 2 && !this.composer) this.effects();
     if (l < 2 && this.composer) { this.ao?.dispose(); this.composer.dispose(); this.composer = null; this.ao = null; }
-    this.o.renderer.setPixelRatio(this.ratio()); this.w = 0; this.dirty = 3;
+    this.w = 0; this.dirty = 3; // the new size is set right before the next picture: changing it wipes the canvas
   }
   /** Moves the X-ray lens with the eyes; only the blocks it touches get a veil. */
   private lens() {
@@ -895,7 +920,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     if (JSON.stringify(v) !== JSON.stringify(this.ui.lift)) this.set({ lift: v });
   }
   /** Third person on or off. */
-  behind(on: boolean) { this.arm = 0; this.set({ third: on }); this.dirty = 3; if (!on && this.avatar) this.avatar.root.visible = false; }
+  behind(on: boolean) { if (this.orbit) this.grounded(); this.arm = 0; this.set({ third: on }); this.dirty = 3; if (!on && this.avatar) this.avatar.root.visible = false; }
   /** Chooses the person seen in third person. */
   async person(id: string) {
     const was = this.ui.who; this.set({ who: personOf(id).id }); if (!this.ui.third) this.behind(true); this.dirty = 3;
@@ -1081,7 +1106,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     const c = this.head, d = new THREE.Vector3(), remote = this.remote ? new Set(this.remote.doors ?? []) : null; let moved = false;
     this.world!.doors.forEach((x, i) => {
       const near = d.subVectors(x.center, c), far = near.length(), r = this.reach(x);
-      for (const l of x.leaves) l.group.visible = this.xk === 0 && (far < 45 || !!this.flight || !!this.hop) && !(l.whole && x.open > 0.5);
+      for (const l of x.leaves) l.group.visible = this.xk === 0 && (far < 45 || this.airborne) && !(l.whole && x.open > 0.5);
       const roll = !!x.leaves[0]?.roll;
       x.auto = !remote && !x.lift && r < (roll ? 3.2 : 1.9) && (x.auto || (!this.hands && (!x.closet || (r < 1.1 && this.doorAhead() === x)))); // once open by itself, stays so until the visitor leaves
       const guest = this.crowd && !this.ui.xray && !x.lift ? x.guest : undefined, want = (remote?.has(i) || (!remote && (x.hold || x.auto)) || guest) ? 1 : 0;
@@ -1099,7 +1124,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
 
   /** Sun shadows follow the visitor; indoors the picture brightens, as an eye would adapt. */
   private light(dt: number) {
-    const c = this.flight ? this.camera.position : this.head, half = this.flight ? Math.min(Math.max(this.world!.box.getSize(new THREE.Vector3()).length() / 2, 30), 90) : this.hop ? 48 : 26, sh = this.sun.shadow, center = this.flight ? this.world!.box.getCenter(new THREE.Vector3()) : this.hop ? this.hop.now : c;
+    const air = !!this.flight || !!this.orbit, c = air ? this.camera.position : this.head, half = air ? Math.min(Math.max(this.world!.box.getSize(new THREE.Vector3()).length() / 2, 30), 90) : this.hop ? 48 : 26, sh = this.sun.shadow, center = air ? this.world!.box.getCenter(new THREE.Vector3()) : this.hop ? this.hop.now : c;
     if (this.shadowAt.distanceTo(center) > half * 0.2 || sh.camera.right !== half) {
       this.shadowAt.copy(center); this.sun.target.position.copy(center); this.sun.position.copy(center).addScaledVector(this.sunDir, 300);
       if (sh.camera.right !== half) { sh.camera.left = sh.camera.bottom = -half; sh.camera.right = sh.camera.top = half; sh.camera.near = 1; sh.camera.far = 600; sh.camera.updateProjectionMatrix(); }
@@ -1107,7 +1132,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
       for (const b of this.veiled) if (b.kind === "frame" && !b.mesh.visible) { b.mesh.visible = true; this.lent.push(b); } // window frames out of sight still cast their shadow
     }
     if (!this.hop && this.indoorAt.distanceTo(c) > 0.7) { this.indoorAt.copy(c); this.indoor = this.ground!.cast(c, UP, 14) ? 1 : 0; }
-    const want = this.indoor && !this.flight ? 1.05 : 0.78;
+    const want = this.indoor && !air ? 1.05 : 0.78;
     if (Math.abs(want - this.expo) > 0.003) { this.expo += (want - this.expo) * damp(2.4, dt); this.dirty = 3; }
     this.o.renderer.toneMappingExposure = this.expo; this.lamp.position.set(c.x, c.y + 0.55, c.z); this.lamp.intensity = this.indoor ? 1.5 : 0;
   }

@@ -13,6 +13,7 @@ const P: Record<string, string> = {
   person: "M12 3.5a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM5 20.5c0-4.5 3-7.2 7-7.2s7 2.7 7 7.2", walk: "M13 4.5a1.5 1.5 0 1 0 0 .01M9 21l3-6 3 2v4M12 15l-1-3 1-4 3 3 3 1M11 8L8 10v3", eye: "M2 12s4-6.5 10-6.5S22 12 22 12s-4 6.5-10 6.5S2 12 2 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z",
   crowd: "M9 5a2.7 2.7 0 1 0 0 5.4A2.7 2.7 0 0 0 9 5zM3 19c0-3.7 2.5-5.7 6-5.7s6 2 6 5.7M16 5.6a2.4 2.4 0 0 1 0 4.6M17.5 13.6c2.2.6 3.5 2.4 3.5 5.4",
   city: "M3 21h18M5 21V9h6v12M11 21V4h8v17M8 12.5v.01M8 16.5v.01M14 8v.01M16.5 8v.01M14 12v.01M16.5 12v.01M14 16v.01M16.5 16v.01",
+  drone: "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM10.5 10.5L6 6M13.5 10.5L18 6M10.5 13.5L6 18M13.5 13.5L18 18M5.5 3a2.5 2.5 0 1 0 0 5M18.5 3a2.5 2.5 0 1 1 0 5M5.5 21a2.5 2.5 0 1 1 0-5M18.5 21a2.5 2.5 0 1 0 0-5", play: "M7 4.5v15l12-7.5z", pause: "M8 5v14M16 5v14",
   add: "M12 5v14M5 12h14", bin: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3", models: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2", level: "M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5", full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", exit: "M6 6l12 12M18 6L6 18",
 };
 const Ic = ({ n }: { n: keyof typeof P }) => <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>;
@@ -31,16 +32,24 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
   useEffect(() => { if (!begun) return; const a = setTimeout(() => setKeys("fading"), 30000), b = setTimeout(() => setKeys("gone"), 31600); return () => { clearTimeout(a); clearTimeout(b); }; }, [begun]);
   useEffect(() => { if (ui?.mode !== "walk") return; setHint(true); const h = setTimeout(() => setHint(false), ui.look === "off" ? 9000 : 6000); return () => clearTimeout(h); }, [ui?.mode, ui?.look]);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.fullscreenElement) { e.stopImmediatePropagation(); if (ui && ui.look !== "off") visit?.lookOff(); else if (visit && performance.now() - visit.lookEnd < 500) return; else if (open) setOpen(null); else onExit(); } };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.fullscreenElement) { e.stopImmediatePropagation(); if (ui && ui.look !== "off") visit?.lookOff(); else if (ui?.mode === "fly") void visit?.overfly(); else if (visit && performance.now() - visit.lookEnd < 500) return; else if (open) setOpen(null); else onExit(); } };
     window.addEventListener("keydown", k, { capture: true });
     return () => window.removeEventListener("keydown", k, { capture: true });
   }, [open, onExit, visit, ui]);
   const full = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.().catch(() => {}); };
+  // During the flight the controls leave the picture after a few seconds without a touch or a move of the mouse.
+  const flying = ui?.mode === "fly", [still, setStill] = useState(false), asleep = useRef(false), woke = useRef(-1e9); // the tap that brings the controls back does nothing else
+  useEffect(() => {
+    setStill(false); if (!flying) return; let h = 0; const wake = (e?: Event) => { if (asleep.current) { asleep.current = false; if (e?.type === "pointerdown") woke.current = performance.now(); } setStill(false); clearTimeout(h); h = window.setTimeout(() => { asleep.current = true; setStill(true); }, 4500); }; wake();
+    const on = ["pointermove", "pointerdown", "keydown", "wheel"] as const; for (const k of on) window.addEventListener(k, wake); return () => { asleep.current = false; clearTimeout(h); for (const k of on) window.removeEventListener(k, wake); };
+  }, [flying]);
+  // With a menu open, a click or tap on the model only closes it. Dragging still turns the view, to look at the choice made.
+  useEffect(() => { if (!visit) return; visit.onTap = () => { if (performance.now() - woke.current < 700) return true; if (!open) return false; setOpen(null); return true; }; return () => { visit.onTap = null; }; }, [visit, open]);
   const tog = (k: typeof open) => setOpen((o) => (o === k ? null : k));
 
   return (
     // After a click or tap on the menus the keyboard goes back to the walk; with Tab and Enter the focus stays where it is.
-    <div className="visit-ui" onClick={(e) => { if (e.detail > 0 && (e.target as HTMLElement).closest("button")) (document.activeElement as HTMLElement | null)?.blur(); }} onPointerUp={(e) => { const t = e.target as HTMLInputElement; if (t.type === "range") t.blur(); }}>
+    <div className={`visit-ui ${flying && still && !open ? "v-still" : ""}`} onClick={(e) => { if (e.detail > 0 && (e.target as HTMLElement).closest("button")) (document.activeElement as HTMLElement | null)?.blur(); }} onPointerUp={(e) => { const t = e.target as HTMLInputElement; if (t.type === "range") t.blur(); }}>
       <div className={`v-veil ${ui?.veil !== false ? "on" : ""}`} />
       {!ready && (
         <div className="v-load" role="status">
@@ -71,8 +80,9 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
       {ready && ui.mode === "walk" && hint && keys === "gone" && !touch && <div className="v-note">{ui.look === "off" ? "Clique na cena para olhar com o mouse · setas ou W A S D para andar · Shift corre · A e D, ou Z + ← →, andam de lado" : "W A S D ou setas para andar, também de lado · Shift corre · clique para ir até o ponto · Esc solta o mouse para usar o menu"}</div>}
       {ready && ui.mode === "walk" && ui.xray && (!hint || (!touch && keys !== "gone")) && !(touch && keys !== "gone") && <div className="v-note">Raio X: você atravessa as paredes</div>}
       {ready && ui.mode === "tour" && <div className="v-note">{ui.planning ? "Planejando o passeio…" : "Passeio guiado · clique para assumir o controle"}</div>}
-      {ready && visit && ui.mode !== "enter" && <Minimap visit={visit} ui={ui} />}
-      {ready && touch && !follow && !open && ui.mode !== "enter" && <><Stick label="Andar" icon="walk" onMove={(x, y) => visit?.stick(x, y)} /><Stick right label="Olhar" icon="eye" onMove={(x, y) => visit?.gaze(x, y)} /></>}
+      {ready && flying && ui.orbit && !open && <FlyPanel visit={visit!} o={ui.orbit} touch={touch} />}
+      {ready && visit && ui.mode !== "enter" && !flying && <Minimap visit={visit} ui={ui} />}
+      {ready && touch && !follow && !open && ui.mode !== "enter" && !flying && <><Stick label="Andar" icon="walk" onMove={(x, y) => visit?.stick(x, y)} /><Stick right label="Olhar" icon="eye" onMove={(x, y) => visit?.gaze(x, y)} /></>}
       {ready && ui.look === "lock" && <i className="v-dot" aria-hidden="true" />}
 
       {ready && !follow && open === "paint" && <FinishPanel visit={visit!} ui={ui} />}
@@ -105,6 +115,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
       <div className="v-dock">
         {ready && !follow && <>
           <button className={ui.mode === "tour" ? "on" : ""} aria-pressed={ui.mode === "tour"} onClick={() => { setOpen(null); void visit?.guide(); }}><Ic n="guide" /><span>Passeio</span></button>
+          <button className={flying ? "on" : ""} aria-pressed={flying} onClick={() => { setOpen(null); void visit?.overfly(); }}><Ic n="drone" /><span>Voo aéreo</span></button>
           <button className={ui.third ? "on" : ""} aria-expanded={open === "who"} title="Tecla V liga e desliga" onClick={() => { if (!ui.third) { visit?.behind(true); setOpen("who"); } else tog("who"); }}><Ic n="person" /><span>3ª pessoa</span></button>
           <button className={ui.xray ? "on" : ""} aria-pressed={ui.xray} onClick={() => visit?.xray(!ui.xray)}><Ic n="xray" /><span>Raio X</span></button>
           <button className={ui.crowd !== "none" ? "on" : ""} aria-expanded={open === "crowd"} onClick={() => { setLost(false); tog("crowd"); }}><Ic n="crowd" /><span>Pessoas</span></button>
@@ -117,6 +128,20 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
         {ready && !!document.documentElement.requestFullscreen && <button className="v-full" onClick={full}><Ic n="full" /><span>Tela cheia</span></button>}
         <button onClick={onExit}><Ic n="exit" /><span>Sair</span></button>
       </div>
+    </div>
+  );
+}
+
+const PACE = [[140, "Lento"], [80, "Normal"], [45, "Rápido"]] as const;
+/** Controls of the aerial flight. */
+function FlyPanel({ visit, o, touch }: { visit: Visit; o: NonNullable<VisitUi["orbit"]>; touch: boolean }) {
+  return (
+    <div className="v-pop v-fly" role="group" aria-label="Voo aéreo">
+      <div className="v-fly-top"><button className="v-do" onClick={() => visit.setOrbit({ paused: !o.paused })}><Ic n={o.paused ? "play" : "pause"} />{o.paused ? "Continuar" : "Pausar"}</button>
+        <div className="v-opts">{PACE.map(([t, l]) => <button key={t} className={o.turn === t ? "on" : ""} aria-pressed={o.turn === t} onClick={() => visit.setOrbit({ turn: t })}>{l}</button>)}</div></div>
+      <label className="v-sun"><span>Altura</span><b>{Math.round(o.height)} m</b><input type="range" min={3} max={o.top} step={1} value={Math.round(o.height)} onChange={(e) => visit.setOrbit({ height: Number(e.target.value) })} /></label>
+      <label className="v-sun"><span>Distância</span><b>{Math.round(o.dist)} m</b><input type="range" min={o.min} max={o.max} step={1} value={Math.round(o.dist)} onChange={(e) => visit.setOrbit({ dist: Number(e.target.value) })} /></label>
+      <span className="v-cap">{touch ? "Arraste para girar, subir ou descer" : "Arraste para girar, subir ou descer · roda do mouse aproxima · Esc termina"}</span>
     </div>
   );
 }
