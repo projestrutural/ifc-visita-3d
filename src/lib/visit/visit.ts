@@ -8,7 +8,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { disciplineOf, Finishes, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish } from "./finishes";
-import { buildWorld, masses, type Block, type Door, type Mass, type VisitSource, type World } from "./world";
+import { buildWorld, masses, terrain, type Block, type Door, type Mass, type VisitSource, type World } from "./world";
 import { Avatar, type PeopleFile } from "./avatar";
 import { personOf } from "./people";
 import { Crowd, type Amount } from "./crowd";
@@ -275,7 +275,8 @@ export class Visit {
   private rivals: string[] = [];
   private findEntry(w: World): Entry {
     const g = this.ground!, dirs = Array.from({ length: 12 }, (_, i) => new THREE.Vector3(Math.cos((i * Math.PI) / 6), 0, Math.sin((i * Math.PI) / 6)));
-    const main = masses(w, w.groundY)[0] ?? null, body = main?.box ?? w.archBox;
+    // On sloping land each building has its own ground: levels are measured from the terrain beside the door.
+    const land = terrain(w), main = masses(w, w.groundY, land)[0] ?? null, body = main?.box ?? w.archBox;
     const openness = (p: THREE.Vector3) => { const e = p.clone().setY(p.y + 1.3); return dirs.filter((d) => !g.cast(e, d, 25)).length + (g.cast(e, UP, 60) ? 0 : 5); };
     const far = Array.from({ length: 24 }, (_, i) => new THREE.Vector3(Math.cos(i * 0.2618 + 0.05), 0, Math.sin(i * 0.2618 + 0.05))), views = (p: THREE.Vector3) => { const e = p.clone().setY(p.y + 1.5); return far.filter((d) => !g.cast(e, d, 80)).length; };
     // The facade that faces the front most squarely, for buildings turned in plan.
@@ -285,7 +286,7 @@ export class Visit {
     const seen: { s: number; t: string }[] = [], label = (d: Door, face: number) => `${d.name.split(":")[0]!.trim().slice(0, 60)}${/:(\d{5,})/.exec(d.name) ? ` [${/:(\d{5,})/.exec(d.name)![1]}]` : ""}, nível ${(d.base - w.groundY).toFixed(2).replace(".", ",")}, ${d.width.toFixed(2).replace(".", ",")} m, ${face > 0.7 ? "frente" : face < -0.7 ? "fundos" : "lateral"}`;
     for (const d of w.doors) {
       if (d.flap) continue;
-      const rise = Math.abs(d.base - w.groundY);
+      const near = land && [2.5, -2.5].map((m) => Math.abs(d.base - land(d.center.x + d.normal.x * m, d.center.z + d.normal.z * m))), rise = near ? Math.min(...near) : Math.abs(d.base - w.groundY);
       if (rise > 4.5) continue;
       const side = (s: number, m: number) => { const p = d.center.clone().addScaledVector(d.normal, s * m).setY(d.base + 0.05); const y = g.height(p.x, p.y, p.z, 1.2); return y === null ? null : p.setY(y); };
       const a = side(1, 1.3), b = side(-1, 1.3);
@@ -310,7 +311,7 @@ export class Visit {
     // The main building shows no outer door: come up to its widest side, then appear inside.
     const c = body.getCenter(new THREE.Vector3()), size = body.getSize(new THREE.Vector3()), out = size.x > size.z ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
     const door = c.clone().addScaledVector(out, (size.x > size.z ? size.z : size.x) / 2), yaw = Math.atan2(out.x, out.z);
-    for (const y of [w.groundY, ...w.storeys.map((s) => s.y)]) { const p = this.spot(c.x, y, c.z, main); if (p) return { p, yaw, door, out, body, walkIn: false }; }
+    for (const y of [land ? land(c.x, c.z) : w.groundY, ...w.storeys.map((s) => s.y)]) { const p = this.spot(c.x, y, c.z, main); if (p) return { p, yaw, door, out, body, walkIn: false }; }
     return { p: new THREE.Vector3(door.x, w.groundY, door.z).addScaledVector(out, 6), yaw, door, out, body, walkIn: false };
   }
   private front(w: World) { let r = new THREE.Vector3(0, 0, 1), f = -1; for (let k = 0; k < 4; k++) { const a = w.bearing + (k * Math.PI) / 2, v = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)); if (v.z > f) { f = v.z; r = v; } } return r; }

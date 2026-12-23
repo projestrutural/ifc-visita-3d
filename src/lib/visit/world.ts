@@ -730,16 +730,34 @@ function finishDoor(h: Hung, root: THREE.Group, fin: Finishes): Door {
 /** One building of the site, seen from above: connected roofed squares of 1 m. */
 export interface Mass { box: THREE.Box3; bulk: number; has: (x: number, z: number) => boolean }
 /** Buildings of the model, bulkiest first (roofed area × height), so the main one is told apart from annexes and gatehouses. */
-export function masses(w: World, base: number): Mass[] {
+/** Height of the modelled terrain by squares of 1 m, also under the buildings, where files cut it away. Null without a terrain. */
+export function terrain(w: World): ((x: number, z: number) => number) | null {
+  const site = w.blocks.filter((b) => b.kind === "site"); if (!site.length) return null;
+  const K = 65536, key = (i: number, j: number) => (i + 32768) * K + j + 32768, h = new Map<number, number>(), p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] as const, [a, b, c] = p;
+  for (const bl of site) {
+    const P = bl.geometry.getAttribute("position"), I = bl.geometry.index!;
+    for (let i = 0; i < I.count; i += 3) {
+      p.forEach((v, k) => v.fromBufferAttribute(P, I.getX(i + k))); if (Math.abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)) < 0.02) continue;
+      const n = Math.min(600, Math.ceil(Math.max(a.distanceTo(b), a.distanceTo(c), b.distanceTo(c)) / 0.7));
+      for (let u = 0; u <= n; u++) for (let v = 0; v <= n - u; v++) { const s = u / n, t = v / n, r = 1 - s - t, k = key(Math.floor(a.x * r + b.x * s + c.x * t), Math.floor(a.z * r + b.z * s + c.z * t)), y = a.y * r + b.y * s + c.y * t; if (y > (h.get(k) ?? -Infinity)) h.set(k, y); }
+    }
+  }
+  if (h.size < 25) return null;
+  const x0 = Math.floor(w.box.min.x), x1 = Math.floor(w.box.max.x), z0 = Math.floor(w.box.min.z), z1 = Math.floor(w.box.max.z); let q = [...h.keys()];
+  while (q.length) { const n: number[] = []; for (const k of q) { const i = Math.floor(k / K) - 32768, j = (k % K) - 32768; for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) { const x = i + di, z = j + dj; if (x < x0 || x > x1 || z < z0 || z > z1) continue; const m = key(x, z); if (!h.has(m)) { h.set(m, h.get(k)!); n.push(m); } } } q = n; }
+  return (x, z) => h.get(key(Math.floor(x), Math.floor(z))) ?? w.groundY;
+}
+export function masses(w: World, level: number, land: ((x: number, z: number) => number) | null = null): Mass[] {
+  const at = (x: number, z: number) => (land ? land(x, z) : level);
   const K = 65536, key = (x: number, z: number) => (Math.floor(x) + 32768) * K + Math.floor(z) + 32768, top = new Map<number, number>(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const put = (x: number, z: number, y: number) => { const k = key(x, z); if (y > (top.get(k) ?? -Infinity)) top.set(k, y); };
   for (const bl of w.blocks) {
-    if (!["floor", "ceiling", "roof", "sheet", "clay", "concrete", "archConcrete"].includes(bl.kind) || bl.box.max.y < base + 2.2) continue;
+    if (!["floor", "ceiling", "roof", "sheet", "clay", "concrete", "archConcrete"].includes(bl.kind) || (!land && bl.box.max.y < level + 2.2)) continue;
     const p = bl.geometry.getAttribute("position"), ix = bl.geometry.index!;
     for (let i = 0; i < ix.count; i += 3) {
       a.fromBufferAttribute(p, ix.getX(i)); b.fromBufferAttribute(p, ix.getX(i + 1)); c.fromBufferAttribute(p, ix.getX(i + 2));
       const y = Math.min(a.y, b.y, c.y), flat = Math.abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x));
-      if (y < base + 2.2 || flat < 0.02) continue; // paving and plinths do not join buildings
+      if (flat < 0.02 || y < at((a.x + b.x + c.x) / 3, (a.z + b.z + c.z) / 3) + 2.2) continue; // paving and plinths do not join buildings
       const n = Math.min(400, Math.ceil(Math.max(a.distanceTo(b), a.distanceTo(c), b.distanceTo(c)) / 0.7));
       for (let u = 0; u <= n; u++) for (let v = 0; v <= n - u; v++) { const s = u / n, t = v / n, r = 1 - s - t; put(a.x * r + b.x * s + c.x * t, a.z * r + b.z * s + c.z * t, y); }
     }
@@ -750,7 +768,7 @@ export function masses(w: World, base: number): Mass[] {
     const cells = new Set([k0]), box = new THREE.Box3(); let bulk = 0; seen.add(k0);
     for (const k of cells) { // grows while it is read
       const x = Math.floor(k / K) - 32768, z = (k % K) - 32768, y = top.get(k)!;
-      bulk += y - base; box.expandByPoint(a.set(x, base, z)); box.expandByPoint(a.set(x + 1, y, z + 1));
+      const base = at(x + 0.5, z + 0.5); bulk += y - base; box.expandByPoint(a.set(x, base, z)); box.expandByPoint(a.set(x + 1, y, z + 1));
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const q = key(x + dx!, z + dz!); if (top.has(q) && !seen.has(q)) { seen.add(q); cells.add(q); } }
     }
     out.push({ box, bulk, has: (x, z) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (cells.has(key(x + i, z + j))) return true; return false; } });
