@@ -326,6 +326,8 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
   for (const s of [...levels].map(([name, ys]) => ({ name, y: ys.sort((a, b) => a - b)[Math.floor(ys.length / 2)]!, doors: ys.length })).sort((a, b) => a.y - b.y)) {
     const p = storeys[storeys.length - 1]; if (!p || s.y - p.y > 1) storeys.push(s); else if (s.doors > p.doors) storeys[storeys.length - 1] = s;
   }
+  // Doors left hundreds of metres above everything (another height reference) are not floors of this building.
+  for (let i = 1; i < storeys.length; i++) if (storeys[i]!.y - storeys[i - 1]!.y > 60) { const n = (l: typeof storeys) => l.reduce((s, x) => s + x.doors, 0), low = storeys.slice(0, i), up = storeys.slice(i); storeys.splice(0, storeys.length, ...(n(low) >= n(up) ? low : up)); i = 0; }
   storeys.push(...await roofLevels(sources, blocks, storeys[storeys.length - 1]?.y ?? -Infinity));
   const named = storeys.find((s) => /t[ée]rreo|ground|implanta|pilotis/i.test(s.name));
   const groundY = (named ?? storeys.find((s) => !/sub|garag|cisterna|funda/i.test(s.name)) ?? { y: archBox.isEmpty() ? box.min.y : archBox.min.y }).y;

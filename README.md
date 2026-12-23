@@ -37,3 +37,7 @@ Personagens: Microsoft Rocketbox, licença MIT, Copyright (c) 2020 Microsoft (ve
 ## Tour virtual (ligação com o IFC Merger)
 O botão **Tour virtual** do [IFC Merger · Fragments](https://github.com/projestrutural/ifc-merger-fragments) abre esta página com `?tour=<id>`. Os modelos já convertidos vêm pelo armazenamento do navegador (IndexedDB `ifc-tour`), porque os dois aplicativos ficam no mesmo endereço (`projestrutural.github.io`). Nada passa pela internet.
 O formato está em `src/lib/visit/tour-link.ts`, igual a `src/lib/tour-link.ts` do IFC Merger: mude os dois juntos. Sem `?tour`, a página abre arquivos IFC sozinha.
+
+## Vizinhança
+
+`src/lib/visit/city.ts` mostra a cidade em volta do modelo: a cidade 3D fotorrealista do Google (pela Map Tiles API ou pelo Cesium ion, com a chave que o IFC Merger guarda no navegador) ou volumes do OpenStreetMap sobre a imagem aérea da Esri. Nada é copiado nem guardado; os créditos ficam na tela. O pacote do tour leva, em `site`, o ponto do mapa (`x`, `y`) e a altura já encaixada no IFC Merger (`zero`).

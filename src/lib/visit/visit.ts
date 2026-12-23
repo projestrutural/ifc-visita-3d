@@ -8,6 +8,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { disciplineOf, Finishes, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish } from "./finishes";
+import { City, saveCityKey, type CityMode, type CityPlace } from "./city";
 import { buildWorld, masses, terrain, type Block, type Door, type Mass, type VisitSource, type World } from "./world";
 import { Avatar, type PeopleFile } from "./avatar";
 import { personOf } from "./people";
@@ -24,8 +25,8 @@ export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pi
 interface TourLeg { p: THREE.Vector3[]; pass?: boolean; stair?: boolean; see?: "way" | "stop"; ride?: { lift: Lift; from: number; to: number } }
 /** `x`: seconds of X-ray left. `done`: no more legs will come. */
 interface Tour { legs: TourLeg[]; leg: number; at: number; turn: number; v: number; x: number; done: boolean }
-export interface VisitUi { /** finish of the doors */ leaf: DoorFinish; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "follow"; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
-export interface VisitOptions { renderer: THREE.WebGLRenderer; host: HTMLElement; sources: VisitSource[]; origin: THREE.Vector3; from: { position: THREE.Vector3; target: THREE.Vector3 }; /** place and north read from the IFC */ site?: SiteHint; /** where the files of the people come from, when not from the site itself */ people?: PeopleFile; onUi: (u: VisitUi) => void; onState?: (s: VisitState) => void; start?: VisitState; following?: boolean }
+export interface VisitUi { /** finish of the doors */ leaf: DoorFinish; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "follow"; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what stands around the building. `place`: its coordinates are known; `key`: there is a key for the photorealistic city; `wait`: the opening waits for it */ city: { mode: CityMode; state: City["state"]; note: string; credit: string; place: boolean; key: boolean; wait: boolean; lift: number; free: number }; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
+export interface VisitOptions { renderer: THREE.WebGLRenderer; host: HTMLElement; sources: VisitSource[]; origin: THREE.Vector3; from: { position: THREE.Vector3; target: THREE.Vector3 }; /** place and north read from the IFC */ site?: SiteHint; /** the building was put on the map in IFC Merger: the neighbourhood comes by itself */ map?: { x?: number; y?: number; zero?: number }; /** where the files of the people come from, when not from the site itself */ people?: PeopleFile; onUi: (u: VisitUi) => void; onState?: (s: VisitState) => void; start?: VisitState; following?: boolean }
 
 /** Triangles for a phone, twice as many when it says it has memory to spare. Half of them are for structure and services. */
 const ROOMY = ((navigator as { deviceMemory?: number }).deviceMemory ?? 4) >= 8 ? 3e6 : 1.5e6;
@@ -98,7 +99,7 @@ export class Visit {
     this.sky.scale.setScalar(1200); this.sky.userData["noAO"] = true;
     this.scene.add(this.sky, this.hemi, this.sun, this.sun.target, this.lamp);
     this.sun.castShadow = true; this.sun.shadow.mapSize.setScalar(phone ? 1024 : 4096); this.sun.shadow.normalBias = 0.03; this.sun.shadow.bias = -0.0002;
-    this.ui = { phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, ...this.firstPlace(o.site ?? {}) };
+    this.ui = { phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, city: { mode: "none", state: "off", note: "", credit: "", place: false, key: false, wait: false, lift: 0, free: 3 }, ...this.firstPlace(o.site ?? {}) };
     this.bind(input); r.domElement.addEventListener("webglcontextrestored", this.relight); this.offs.push(() => r.domElement.removeEventListener("webglcontextrestored", this.relight));
   }
 
@@ -116,13 +117,44 @@ export class Visit {
     this.entry = this.findEntry(w);
     if (this.entry.walkIn && !w.blocks.some((b) => b.kind === "site")) { const o = this.entry.door.clone().addScaledVector(this.entry.out, 1.3), y = this.ground.height(o.x, this.entry.p.y, o.z, 1.2); if (y !== null) w.groundY = Math.min(y, this.entry.p.y); } // the lawn meets the main door
     this.lawn(w);
-    this.setHour(this.ui.hour);
+    this.openCity(w); this.setHour(this.ui.hour);
     if (this.level === 2) this.effects();
-    this.set({ phase: "ready", veil: false, storeys: w.storeys, dropped: w.dropped, technical: this.isTechnical(w) });
+    this.set({ phase: "ready", veil: this.city!.state === "loading" && !this.o.start && this.ui.mode !== "follow", storeys: w.storeys, dropped: w.dropped, technical: this.isTechnical(w) });
     if (this.o.start) { this.apply(this.o.start); this.jump(this.o.start); }
     if (this.ui.mode === "follow") return;
-    if (this.o.start) this.set({ mode: "walk" }); else this.enter();
+    if (this.o.start) { this.set({ mode: "walk" }); return; }
+    if (this.city!.state === "loading") { // the opening flies over the neighbours: it waits a little for them
+      this.stand(this.entry.p, this.entry.yaw); this.set({ city: { ...this.ui.city, wait: true } }); const t0 = performance.now();
+      while (!this.dead && this.ui.city.wait && this.city!.state === "loading" && performance.now() - t0 < 14000) await new Promise((ok) => setTimeout(ok, 150));
+      if (this.dead) return; const skipped = !this.ui.city.wait; this.set({ city: { ...this.ui.city, wait: false }, veil: false }); if (skipped) { this.set({ mode: "walk" }); return; }
+    }
+    this.enter();
   }
+
+  // ---- neighbourhood -------------------------------------------------------------------------------------------
+  private city: City | null = null; private spotAt: CityPlace | null = null;
+  private openCity(w: World) {
+    const c = (this.city = new City({ renderer: this.o.renderer, camera: this.camera, scene: this.scene, origin: this.o.origin, world: w, phone: this.best === 1, changed: () => { this.dirty = Math.max(this.dirty, 2); this.tellCity(); } })), m = this.o.map, s = this.ui.site;
+    c.open(this.fin.ground, "lawn"); if (s.lat !== undefined && s.lon !== undefined) this.spotAt = { lat: s.lat, lon: s.lon, north: this.ui.sun.north, x: m?.x ?? 0, y: m?.y ?? 0, zero: m?.zero };
+    this.ground!.outside = (x, z) => (Math.hypot(x - this.feet.x, z - this.feet.z) < 12 ? c.walk(x, z) : null);
+    let last: string | null = null; try { last = localStorage.getItem("ifm-city"); } catch { /* private mode */ }
+    if (m && this.spotAt && last !== "none") this.around(c.key && last !== "blocks" ? "photo" : "blocks", false); else this.tellCity();
+  }
+  private tellCity() { const c = this.city; if (!c || this.dead) return; const n = { mode: c.mode, state: c.state, note: c.note, credit: c.credit, place: !!this.spotAt, key: c.key, wait: this.ui.city.wait, lift: c.lift, free: c.free }; if (JSON.stringify(n) !== JSON.stringify(this.ui.city)) this.set({ city: n }); }
+  around(mode: CityMode, keep = true) {
+    const c = this.city; if (!c) return; if (keep) try { localStorage.setItem("ifm-city", mode); } catch { /* private mode */ }
+    c.set(mode, this.spotAt); const f = this.scene.fog as THREE.Fog | null, on = c.mode !== "none"; if (f) { f.near = c.mode === "photo" ? 600 : on ? 260 : 180; f.far = c.mode === "photo" ? 5200 : on ? 1000 : 850; } else if (on) this.scene.fog = new THREE.Fog(0xcfdde8, 600, 5200);
+    this.camera.far = c.mode === "photo" ? 7000 : 1500; this.camera.updateProjectionMatrix(); this.setHour(this.ui.hour); this.tellCity();
+  }
+  /** Coordinates of the middle of the building, as Google Maps shows them. */
+  cityAt(lat: number, lon: number) {
+    const b = (this.entry?.body ?? this.world!.archBox).getCenter(new THREE.Vector3()), o = this.o.origin; this.spotAt = { lat, lon, north: this.ui.sun.north, x: b.x - o.x, y: o.z - b.z };
+    this.sunPlace({ lat, lon, name: "Coordenadas informadas", tz: lat > -34 && lat < 6 && lon > -54 && lon < -34 ? -3 : Math.round(lon / 15) }); this.around(this.city!.mode === "none" ? (this.city!.key ? "photo" : "blocks") : this.city!.mode);
+  }
+  /** False: it is not a key. */
+  cityKey(k: string) { if (!saveCityKey(k)) return false; this.around("photo"); return true; }
+  cityLift(m: number) { this.city?.raise(m); this.tellCity(); }
+  cityFree(m: number) { this.city?.clearing(m); this.tellCity(); }
 
   /** Models that arrive with the visit already open: they are prepared while the visitor goes on walking, and then appear in place. */
   async include(sources: VisitSource[], progress: (pct: number) => void): Promise<boolean> {
@@ -170,6 +202,7 @@ export class Visit {
   private settle(deep: boolean) {
     const w = this.world!, g = this.ground!; g.furniture(!this.ui.xray);
     if (deep) { for (const m of [this.soil, this.grass]) if (m) { this.scene.remove(m); m.geometry.dispose(); } this.soil = this.grass = null; this.pit = false; this.lawn(w); }
+    if (deep) this.city?.reset();
     this.crowd?.reset(); this.plans.clear(); this.thinAt.x = this.shadowAt.x = this.indoorAt.x = 1e9; this.lane = null; this.dirty = 3;
     this.set({ storeys: [...w.storeys], storey: -1, dropped: w.dropped, technical: this.isTechnical(w) }); this.onStorey();
     if (this.ui.mode === "walk" && !this.ui.xray && !g.free(this.feet.x, this.feet.y, this.feet.z)) { const p = this.landing(this.feet.x, this.feet.z, this.feet.y, 3) ?? this.spot(this.feet.x, this.feet.y, this.feet.z); if (p) this.stand(p, this.yaw, this.pitch); }
@@ -219,7 +252,7 @@ export class Visit {
   /** Place, day or north changed. */
   sunPlace(p: Partial<SunPlace>, known = true) {
     const sun = { ...this.ui.sun, ...p }, d = daylight(sun), h = d ? Math.max(Math.ceil(d.rise * 4 + 0.6) / 4, Math.min(Math.floor(d.set * 4 - 0.6) / 4, this.ui.hour)) : this.ui.hour;
-    this.set({ sun, known: this.ui.known || known, hour: h, day: this.dayOf(sun, h) }); this.setHour(h);
+    this.set({ sun, known: this.ui.known || known, hour: h, day: this.dayOf(sun, h) }); this.setHour(h); if (p.north !== undefined && this.spotAt) { this.spotAt = { ...this.spotAt, north: sun.north }; this.city?.turn(sun.north); }
   }
   /** True north on the ground (scene x, z). */
   north() { return northVector(this.ui.sun.north); }
@@ -233,6 +266,7 @@ export class Visit {
     this.sun.color.setHSL(0.09 - 0.02 * low, 0.35 + 0.6 * low, 0.86 - 0.18 * low); this.sun.intensity = 3.4 - 1.2 * low;
     this.hemi.color.setHSL(0.1, 0.12 + 0.3 * low, 0.95); this.hemi.intensity = 0.75 - 0.25 * low;
     (this.scene.fog as THREE.Fog | null)?.color.setHSL(0.57 - 0.48 * low, 0.32, 0.86 - 0.12 * low);
+    this.city?.day(new THREE.Color(1, 1 - 0.2 * low, 1 - 0.4 * low).multiplyScalar(1.3 - 0.45 * low)); // photographs taken near noon
     this.shadowAt.x = 1e9; this.envDue = performance.now() + (this.env ? 120 : 0); this.dirty = 3;
   }
   /** Soft light from all around: a neutral gradient by time of day, so white walls stay white. */
@@ -440,7 +474,7 @@ export class Visit {
     const raw = new THREE.CatmullRomCurve3([at(a1 - 2.1, R * 2 + 10, base + H + R * 0.9), at(a1 - 1.2, R * 1.8 + 9, base + H * 0.9 + 6), far, ...last], false, "centripetal");
     const N = 72, pts = Array.from({ length: N + 1 }, (_, i) => raw.getPoint(i / N)), away = pts.map((p) => Math.hypot(p.x - door.x, p.z - door.z));
     // Lowest height allowed at each point: far away, over roofs and trees; close to the door, over the ground only (there may be a canopy).
-    const floor = pts.map((p, i) => { const near = away[i]! < cover + 7, h = this.ground!.cast(new THREE.Vector3(p.x, near ? base + 2 : w.box.max.y + 50, p.z), DOWN, 500); return away[i]! < 2.6 ? -Infinity : Math.max(h ? h.point.y : -Infinity, w.groundY) + (near ? 1.5 : 3); });
+    const floor = pts.map((p, i) => { const near = away[i]! < cover + 7, h = this.ground!.cast(new THREE.Vector3(p.x, near ? base + 2 : w.box.max.y + 50, p.z), DOWN, 500); return away[i]! < 2.6 ? -Infinity : Math.max(h ? h.point.y : -Infinity, near ? -Infinity : this.city?.top(p.x, p.z) ?? -Infinity, w.groundY) + (near ? 1.5 : 3); });
     const need = pts.map((p, i) => Math.max(p.y, ...floor.slice(Math.max(0, i - 4), i + 5)));
     pts.forEach((p, i) => { if (away[i]! < 2.6) return; let s = 0, n = 0; for (let k = -4; k <= 4; k++) { const y = need[i + k]; if (y !== undefined) { const g = Math.exp(-k * k / 8); s += y * g; n += g; } } p.y = Math.max(s / n, floor[i]!); if (away[i]! < cover + 1.5) p.y = Math.min(p.y, base + EYE + 0.45); });
     const ahead = eye.clone().addScaledVector(e.out, -6);
@@ -449,7 +483,7 @@ export class Visit {
     this.flight = { t: 0, dur: Math.min(13, 9 + R / 25), path: new THREE.CatmullRomCurve3(pts), look, end: e.p.clone(), yaw: e.yaw, walkIn: e.walkIn };
     this.set({ mode: "enter" });
   }
-  skip() { const f = this.flight; if (!f) return; this.flight = null; this.stand(f.end, f.yaw); this.set({ mode: "walk" }); }
+  skip() { if (this.ui.city.wait) { this.set({ city: { ...this.ui.city, wait: false } }); return; } const f = this.flight; if (!f) return; this.flight = null; this.stand(f.end, f.yaw); this.set({ mode: "walk" }); }
   private stand(p: THREE.Vector3, yaw = this.yaw, pitch = 0) { this.feet.copy(p); this.eyeY = p.y + EYE; this.yaw = this.wantYaw = yaw; this.pitch = this.wantPitch = pitch; this.speed.set(0, 0); this.head.set(p.x, this.eyeY, p.z); this.arm = 0; this.lane = null; this.laneAt.x = 1e9; this.dirty = 3; }
 
   // ---- commands ------------------------------------------------------------------------------------------------
@@ -712,6 +746,7 @@ export class Visit {
       const seen = this.crowd.tick(dt, this.camera, this.feet, this.ui.xray || this.xk > 0.35 || this.airborne || !!this.ride, this.ui.storeys[this.ui.storey]?.y ?? this.feet.y);
       if (seen && !this.dirty && now - this.crowdAt > 30) this.dirty = 1; if (this.dirty) this.crowdAt = now;
     }
+    if (this.city) { this.city.show(!this.hop); this.city.tick(this.dirty > 0); }
     this.doors(dt);
     const xt = this.ui.xray ? 1 : 0;
     if (this.xk !== xt) { this.xk = xt > this.xk ? Math.min(1, this.xk + dt / 1.3) : Math.max(0, this.xk - dt / 1.3); this.dirty = 3; }
@@ -765,7 +800,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     for (const b of this.world!.blocks) {
       const k = b.kind; if (k !== "furniture" && k !== "ceramic" && k !== "generic" && k !== "mep" && k !== "rail" && k !== "frame" && k !== "glass") continue;
       if (b.barrier) continue;
-      const d = b.box.distanceToPoint(c), put = k === "furniture" || k === "ceramic", far = b.tiny ? 9 : k === "frame" || k === "glass" ? Infinity : this.hop ? 22 : fly ? 45 : k === "mep" && x ? 45 : k === "rail" || k === "generic" ? 40 : 18, on = !(x && put) && d < far && !(this.hop && b.box.min.y > this.fin.lens.uT.value);
+      const d = b.box.distanceToPoint(c), put = k === "furniture" || k === "ceramic", far = b.tiny ? 9 : put && fly && !this.hop ? (this.level === 2 ? 28 : 14) /* from the air little is seen of the rooms, and furniture is most of the triangles */ : k === "frame" || k === "glass" ? Infinity : this.hop ? 22 : fly ? 45 : k === "mep" && x ? 45 : k === "rail" || k === "generic" ? 40 : 18, on = !(x && put) && d < far && !(this.hop && b.box.min.y > this.fin.lens.uT.value);
       if (!on) { b.mesh.visible = false; b.miss = 0; continue; }
       if (x || fly || k === "mep" || d < 1.5) { b.mesh.visible = true; b.miss = 0; } else { this.veiled.push(b); b.mesh.visible = (b.miss ?? 0) < BLIND; }
     }
@@ -1064,7 +1099,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   }
 
   dispose() {
-    this.lookOff(); this.dead = true; this.cabin?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
+    this.lookOff(); this.dead = true; this.city?.dispose(); this.cabin?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
     const r = this.o.renderer, s = this.saved;
     this.ao?.dispose(); this.composer?.dispose(); this.env?.dispose(); this.pmrem.dispose();
     this.scene.traverse((x) => (x as THREE.Mesh).geometry?.dispose());

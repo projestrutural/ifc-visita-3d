@@ -56,6 +56,8 @@ export class Ground {
     return best;
   }
 
+  /** Streets around the site, when the city is on. */
+  outside: ((x: number, z: number) => number | null) | null = null;
   /** Height of the floor under (x, z), looking from a step above the feet down to `drop` below them. */
   height(x: number, y: number, z: number, drop: number): number | null {
     let best: number | null = null;
@@ -66,7 +68,8 @@ export class Ground {
       if (best !== null && dx === 0 && dz === 0 && Math.abs(best - y) < 0.03) break; // flat floor: one ray is enough
     }
     // Outside the building the lawn holds the visitor, unless there is a basement below.
-    const g = this.world.groundY - 0.02;
+    const out = best === null ? this.outside?.(x, z) : null; if (Number.isNaN(out)) return null; // a neighbour's wall
+    const g = (out ?? this.world.groundY) - 0.02;
     if (best === null && y >= g - 0.6 && g <= y + STEP && g >= y - drop && !this.cast(o.set(x, y + STEP, z), DOWN, 200)) best = g;
     return best;
   }

@@ -13,4 +13,6 @@ for f in ['fragments-worker.js','web-ifc.wasm']: shutil.copy(d/f,o/f)
 for f in (d/'exemplo').iterdir(): shutil.copy(f,o/'exemplo'/f.name)
 
 (o/'pessoas').mkdir(exist_ok=True)
+(o/'draco').mkdir(exist_ok=True)
+for f in (d/'draco').iterdir(): shutil.copy(f,o/'draco'/f.name)
 for f in P.Path('src/lib/visit/people').glob('*.bin'): shutil.copy(f,o/'pessoas'/f.name)

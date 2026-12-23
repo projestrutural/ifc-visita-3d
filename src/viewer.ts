@@ -864,7 +864,7 @@ export class Viewer {
   }
 
   /** Opens the visit over this view. `meta` and `off` come from the app: what each element is and what was switched off. */
-  async startVisit(input: HTMLElement, list: { id: string; meta: ElementMeta[]; off: Set<number>; hints?: DoorHints; layer?: Layer }[], o: Pick<VisitOptions, "onUi" | "onState" | "start" | "following" | "site" | "people">): Promise<Visit> {
+  async startVisit(input: HTMLElement, list: { id: string; meta: ElementMeta[]; off: Set<number>; hints?: DoorHints; layer?: Layer }[], o: Pick<VisitOptions, "map" | "onUi" | "onState" | "start" | "following" | "site" | "people">): Promise<Visit> {
     const { Visit: V } = await import("./lib/visit/visit");
     this.endVisit();
     const sources = list.flatMap((x) => { const model = this.model(x.id); return model?.object.visible ? [{ id: x.id, model, meta: x.meta, hidden: x.off, hints: x.hints, layer: x.layer }] : []; });

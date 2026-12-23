@@ -6,7 +6,7 @@ import { defaultFilters, excludedIds, type ElementMeta } from "@app/lib/ifc-cate
 import type { Visit, VisitUi } from "@app/lib/visit/visit";
 import type { IfcHints } from "@app/lib/visit/door-hints";
 import { disciplineOf, visitShows, type Layer } from "@app/lib/visit/finishes";
-import { matched, overlap, shift, standing, type Standing } from "@app/lib/visit/align";
+import { adrift, matched, overlap, shift, standing, type Standing } from "@app/lib/visit/align";
 import { getTour, TOUR_VERSION, type Tour, type TourModel } from "@app/lib/visit/tour-link";
 import { placeOf } from "@app/lib/visit/solar";
 import workerUrl from "./convert.worker?worker&url";
@@ -21,7 +21,7 @@ const script = async (p: string) => URL.createObjectURL(new Blob([new TextDecode
 const br = (n: number, d = 0) => n.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const secs = (ms: number) => `${br(ms / 1000, 1)} s`;
 
-interface Item { id: string; name: string; size: number; status: string; pct?: number; convert?: number; meta?: ElementMeta[]; off?: Set<number>; bad?: boolean; hints?: IfcHints; layer?: Layer; stand?: Standing; note?: string; fix?: [number, number, number]; move?: [number, number, number]; /** no 3D elements in the file */ empty?: boolean; /** so far away that it cannot belong to the scene */ far?: boolean; /** position and filters set in IFC Merger */ from?: Pick<TourModel, "placement" | "filters"> }
+interface Item { id: string; name: string; size: number; status: string; pct?: number; convert?: number; meta?: ElementMeta[]; off?: Set<number>; bad?: boolean; hints?: IfcHints; layer?: Layer; stand?: Standing; note?: string; fix?: [number, number, number]; move?: [number, number, number]; /** no 3D elements in the file */ empty?: boolean; /** so far away that it cannot belong to the scene */ far?: boolean; /** switched off for the visit only */ skip?: boolean; /** position and filters set in IFC Merger */ from?: Pick<TourModel, "placement" | "filters"> }
 const ZERO = { dx: 0, dy: 0, dz: 0, angle: 0, cx: 0, cy: 0 };
 /** Opened by the "Tour virtual" button of IFC Merger. */
 const TOUR = new URLSearchParams(location.search).get("tour");
@@ -104,7 +104,7 @@ function App() {
   }, []);
   // Models that become ready with the visit open join it, one at a time; one that is out of place waits for an answer.
   const inside = useRef(new Set<string>()), joining = useRef(false), [join, setJoin] = useState<{ text: string; until?: number } | null>(null), [kept, setKept] = useState<string[]>([]);
-  const waiting = visiting && ui?.phase === "ready" ? items.find((x) => x.meta && x.stand && !x.empty && !inside.current.has(x.id)) : undefined, asks = waiting?.note && !kept.includes(waiting.id) ? waiting : undefined;
+  const waiting = visiting && ui?.phase === "ready" ? items.find((x) => x.meta && x.stand && !x.empty && !x.skip && !inside.current.has(x.id)) : undefined, asks = waiting?.note && !kept.includes(waiting.id) ? waiting : undefined;
   const forVisit = (x: Item) => { const f = x.from?.filters ?? defaultFilters(x.meta!).filters; viewer.current!.setVisible(x.id, true); x.off = excludedIds(x.meta!, { ...f, types: f.types.filter((t) => !visitShows(t, x.layer!)) }); return { id: x.id, meta: x.meta!, layer: x.layer, off: x.off, hints: x.hints?.doors }; };
   useEffect(() => {
     if (!waiting || asks || joining.current) return;
@@ -134,10 +134,13 @@ function App() {
         setWait(`Abrindo modelo ${i + 1} de ${l.length}…`); if (gone.current.has(id)) continue; patch(id, { status: "Abrindo" });
         try { await settling.current(id, m.name, new Uint8Array(await m.frag.arrayBuffer()), m.hints, { placement: m.placement, filters: m.filters }); } catch (e) { patch(id, { status: `Não abriu: ${e instanceof Error ? e.message : e}`, bad: true }); }
       }
-      setWait(""); setTimeout(() => { if (all.current.some((x) => x.meta && !x.empty && !x.far)) setVisiting(true); else setError("Os modelos recebidos não têm elementos 3D para visitar."); }, 60);
+      // Placed by hand or not, a model hundreds of metres over the others would be a second building in the sky.
+      const up = all.current.filter((x) => x.meta && !x.empty && !x.far && x.stand); adrift(up.map((x) => x.stand!)).forEach((h, i) => { if (h === null) return; viewer.current!.setVisible(up[i]!.id, false); patch(up[i]!.id, { skip: true, note: `Está ${br(Math.abs(h), 1)} m ${h > 0 ? "acima" : "abaixo"} dos outros modelos, por isso veio desligado. Para usá-lo, acerte o DZ no IFC Merger e abra o Tour virtual de novo.` }); });
+      setWait(""); setTimeout(() => { if (all.current.some((x) => x.meta && !x.empty && !x.far)) viewer.current!.fit(); /* the visitor chooses the models and starts */ else setError("Os modelos recebidos não têm elementos 3D para visitar."); }, 60);
     })().catch((e) => { setWait(""); setError(e instanceof Error ? e.message : String(e)); });
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
   /** To the merger, which stayed open in its own tab, or to its page. */
+  const onOff = (x: Item, on: boolean) => { viewer.current!.setVisible(x.id, on); patch(x.id, { skip: !on }); viewer.current!.fit(); };
   const goBack = () => { try { if (window.opener && !window.opener.closed) { window.opener.focus(); window.close(); } } catch { /* the other tab moved on */ } setTimeout(() => { if (!window.closed) location.assign(tour!.back); }, 250); };
   const pick = (l: FileList | null) => { if (l?.length) add([...l].map((f) => ({ name: f.name, size: f.size, data: () => f.arrayBuffer() }))); };
   const sample = async () => { try { const n = ["arquitetura", "estrutura", "instalacoes"], b = await Promise.all(n.map((x) => bytesOf(`exemplo/${x}.txt`))); add(n.map((x, i) => ({ name: `exemplo_${x}.ifc`, size: b[i]!.byteLength, data: async () => b[i]!.slice(0) }))); } catch (e) { setError(String(e)); } };
@@ -145,11 +148,11 @@ function App() {
   const queued = visiting ? items.find((x) => !x.meta && x.status) : undefined;
   const adding: Adding = { pick: (l) => pick(l), models: items.map((x) => ({ id: x.id, name: x.name, info: x.empty ? "Sem elementos 3D" : x.meta ? LAYERS[x.layer!] + (inside.current.has(x.id) ? "" : " · fora da visita") : x.status, fixed: inside.current.has(x.id) && inside.current.size < 2 })), remove: (id) => { const x = all.current.find((y) => y.id === id); if (x) void drop(x); }, status: join?.text ?? (queued ? `${queued.name}: ${queued.status.toLowerCase()}${queued.pct != null ? ` ${queued.pct}%` : queued.bad ? "" : "…"}` : error || null),
     ask: asks && !joining.current ? { text: `${asks.name}: ${asks.note}`, yes: asks.fix ? "Alinhar pelos pilares" : "Incluir assim mesmo", onYes: () => { if (asks.fix) void align(asks); else setKept((k) => [...k, asks.id]); }, no: asks.fix ? "Incluir assim mesmo" : "Não incluir", onNo: () => { if (asks.fix) setKept((k) => [...k, asks.id]); else { inside.current.add(asks.id); setItems((l) => [...l]); } } } : null };
-  const open = items.filter((x) => x.meta && !x.empty && !x.far), busy = items.some((x) => !x.meta && !x.bad);
+  const ready3d = items.filter((x) => x.meta && !x.empty && !x.far), open = ready3d.filter((x) => !x.skip), busy = items.some((x) => !x.meta && !x.bad);
   useEffect(() => {
     if (!visiting) return;
     let off = false; const L = live.current; L.t0 = performance.now(); L.prep = 0; L.gaps = []; L.air = []; L.visit = null;
-    viewer.current!.startVisit(input.current!, ((l) => { inside.current = new Set(l.map((x) => x.id)); joining.current = false; setJoin(null); return l.map(forVisit); })(all.current.filter((x) => x.meta && !x.empty && !x.far)), { site: tour?.site ?? placeOf(all.current.filter((x) => x.meta).map((x) => ({ site: x.hints?.site, arch: x.layer === "arch" }))), people: (n) => bytesOf(`pessoas/${n}`), onUi: (u) => { if (off) return; if (u.phase === "ready" && !L.prep) L.prep = performance.now() - L.t0; setUi(u); } })
+    viewer.current!.startVisit(input.current!, ((l) => { inside.current = new Set(l.map((x) => x.id)); joining.current = false; setJoin(null); return l.map(forVisit); })(all.current.filter((x) => x.meta && !x.empty && !x.far && !x.skip)), { map: tour?.site && { x: tour.site.x, y: tour.site.y, zero: tour.site.zero }, site: tour?.site ?? placeOf(all.current.filter((x) => x.meta && !x.skip).map((x) => ({ site: x.hints?.site, arch: x.layer === "arch" }))), people: (n) => bytesOf(`pessoas/${n}`), onUi: (u) => { if (off) return; if (u.phase === "ready" && !L.prep) L.prep = performance.now() - L.t0; setUi(u); } })
       .then((v) => { if (!off) { setVisit(v); L.visit = v; } }).catch((e) => { setError(`A visita não abriu: ${e instanceof Error ? e.message : e}`); setVisiting(false); });
     // Smoothness: time between frames, only while the picture is moving.
     let last = 0, pose = "";
@@ -189,14 +192,15 @@ function App() {
         <div ref={host} className="canvas" />
         <section className={`card t-panel ${drag ? "drag" : ""} ${small ? "small" : ""}`}>
           <div className="t-head"><h1>{tour?.title ?? "Tour virtual IFC 3D"}</h1>{items.length > 0 && <button className="t-fold" aria-expanded={!small} onClick={() => setSmall(!small)}><span>{small ? "Expandir" : "Recolher"}</span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={small ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} /></svg></button>}</div>
-          {small ? <div className="t-bar"><span role="status">{pending ? `Preparando ${pending} de ${items.length} modelos…` : `${items.length} ${items.length > 1 ? "modelos" : "modelo"}${notes ? ` · ${notes} com aviso` : ""}`}</span>{open.length > 0 && <button className="primary" disabled={busy} onClick={() => setVisiting(true)}>{result ? "Visitar de novo" : "Visitar"}</button>}</div> : <>
+          {small ? <div className="t-bar"><span role="status">{pending ? `Preparando ${pending} de ${items.length} modelos…` : `${items.length} ${items.length > 1 ? "modelos" : "modelo"}${notes ? ` · ${notes} com aviso` : ""}`}</span>{ready3d.length > 0 && <button className="primary" disabled={busy || !open.length} onClick={() => setVisiting(true)}>{result ? "Visitar de novo" : tour ? "Iniciar tour" : "Visitar"}</button>}</div> : <>
           {wait && <p role="status">{wait}</p>}
           {!items.length && !wait && <p>Abra os IFC de um projeto e caminhe por dentro dele. No final, a página mostra se este aparelho dá conta.</p>}
           {error && <p className="t-err" role="alert">{error}</p>}
-          {items.length > 0 && <ul>{items.map((x) => <li key={x.id}><div className="t-top"><b>{x.name}</b><button className="t-del" aria-label={`Excluir ${x.name}`} title="Excluir este modelo" onClick={() => void drop(x)}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button></div><span className={x.bad ? "t-err" : ""}>{x.status ? `${x.status}${x.pct != null ? ` ${x.pct}%` : ""}` : x.empty ? "Sem elementos 3D: o arquivo só traz a lista de pavimentos. Fica fora da visita." : `${br(x.meta!.length)} elementos${x.convert ? ` · convertido em ${secs(x.convert)}` : ""}${x.far ? " · fora da visita" : ""}`}</span>{x.layer && !x.empty && <label className="t-layer">Tratar como <select value={x.layer} onChange={(e) => patch(x.id, { layer: e.target.value as Layer })}>{(Object.keys(LAYERS) as Layer[]).map((k) => <option key={k} value={k}>{LAYERS[k]}</option>)}</select></label>}{x.note && <p className="t-warn">{x.note}{x.fix ? <button onClick={() => void align(x)}>Alinhar pelos pilares</button> : " Não achei pilares em comum para alinhar sozinho."}</p>}{x.move && !x.note && <span>Alinhado: DX {br(x.move[0], 2)} · DY {br(x.move[1], 2)} · DZ {br(x.move[2], 2)} m</span>}</li>)}</ul>}
+          {tour && !result && !wait && ready3d.length > 1 && <p>Desmarque o que não quer ver no tour. Os modelos do IFC Merger não mudam.</p>}
+          {items.length > 0 && <ul>{items.map((x) => <li key={x.id} className={x.skip ? "t-off" : ""}><div className="t-top">{x.meta && !x.empty && !x.far && items.length > 1 ? <label className="t-on"><input type="checkbox" checked={!x.skip} onChange={(e) => onOff(x, e.target.checked)} /><b>{x.name}</b></label> : <b>{x.name}</b>}<button className="t-del" aria-label={`Excluir ${x.name}`} title={tour ? "Tirar deste tour (o IFC Merger não muda)" : "Excluir este modelo"} onClick={() => void drop(x)}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg></button></div><span className={x.bad ? "t-err" : ""}>{x.status ? `${x.status}${x.pct != null ? ` ${x.pct}%` : ""}` : x.empty ? "Sem elementos 3D: o arquivo só traz a lista de pavimentos. Fica fora da visita." : `${br(x.meta!.length)} elementos${x.convert ? ` · convertido em ${secs(x.convert)}` : ""}${x.far || x.skip ? " · fora da visita" : ""}`}</span>{x.layer && !x.empty && <label className="t-layer">Tratar como <select value={x.layer} onChange={(e) => patch(x.id, { layer: e.target.value as Layer })}>{(Object.keys(LAYERS) as Layer[]).map((k) => <option key={k} value={k}>{LAYERS[k]}</option>)}</select></label>}{x.note && <p className="t-warn">{x.note}{x.fix ? <button onClick={() => void align(x)}>Alinhar pelos pilares</button> : x.from ? "" : " Não achei pilares em comum para alinhar sozinho."}</p>}{x.move && !x.note && <span>Alinhado: DX {br(x.move[0], 2)} · DY {br(x.move[1], 2)} · DZ {br(x.move[2], 2)} m</span>}</li>)}</ul>}
           {result && !tour && <table><caption>Resultado neste aparelho</caption><tbody>{rows.map((r) => <tr key={r[0]}><th scope="row">{r[0]}</th><td>{r[1]}</td><td className={`t-${r[2]}`}>{r[2]}</td></tr>)}</tbody></table>}
           <div className="t-act">
-            {open.length > 0 && <button className="primary" disabled={busy} onClick={() => setVisiting(true)}>{result ? "Visitar de novo" : "Visitar"}</button>}
+            {ready3d.length > 0 && <button className="primary" disabled={busy || !open.length} onClick={() => setVisiting(true)}>{result ? "Visitar de novo" : tour ? "Iniciar tour" : "Visitar"}</button>}
             {tour && <button className="t-sec" onClick={goBack}>Voltar ao IFC Merger</button>}
             {result && <button className="t-sec" onClick={() => void copy()}>{copied ? "Copiado" : "Copiar resultado"}</button>}
             {!wait && <label className={open.length ? "t-sec" : "primary t-file"} aria-disabled={!ready}>{items.length ? "Adicionar IFC" : "Abrir arquivos IFC"}<input type="file" accept=".ifc,.IFC" multiple disabled={!ready} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} /></label>}

@@ -4,6 +4,7 @@ site
 public/web-ifc.wasm
 public/fragments-worker.js
 public/pessoas
+public/draco
 *.ifc
 *.IFC
 *.frag

@@ -18,3 +18,5 @@
 .t-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted); } .t-bar .primary { flex: none; min-height: 44px; padding: 0 20px; border-radius: 9px; font-size: 14px; font-weight: 600; background: var(--accent); color: #fff; } .t-bar .primary:disabled { opacity: .5; }
 .t-panel.small { gap: 8px; padding: 14px 18px; } .t-panel.small h1 { font-size: 17px; }
 @media (max-width: 767px) { .t-panel { background: color-mix(in srgb, var(--card) 82%, transparent); backdrop-filter: blur(5px); max-height: 62%; } .t-panel:not(.small) .t-head { position: sticky; top: -22px; z-index: 1; margin: -22px -22px 0; padding: 14px 22px 10px; background: var(--card); } .t-panel:not(.small) h1 { font-size: 20px; } }
+
+.t-on { display: flex; gap: 10px; align-items: flex-start; min-width: 0; padding: 2px 0; cursor: pointer; } .t-on input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent, #2f6bff); } .t-off b { opacity: .6; } .t-off .t-layer { display: none; }

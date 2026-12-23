@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Visit, VisitUi } from "./lib/visit/visit";
 import SunPanel from "./SunPanel";
+import CityPanel from "./CityPanel";
 import Minimap from "./Minimap";
 import { PEOPLE } from "./lib/visit/people";
 import faces from "./lib/visit/people/people.webp?inline";
@@ -11,6 +12,7 @@ const P: Record<string, string> = {
   guide: "M5 19c0-6 14-4 14-10a4 4 0 0 0-8 0M5 19a1.5 1.5 0 1 0 0 .01M15 9a4 4 0 0 1 4-4", xray: "M4 4h16v16H4zM4 10h16M10 10v10M10 15h10", paint: "M4 5h13v5H4zM17 7h3v5h-9v3M9.5 15h3v5h-3z",
   person: "M12 3.5a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM5 20.5c0-4.5 3-7.2 7-7.2s7 2.7 7 7.2", walk: "M13 4.5a1.5 1.5 0 1 0 0 .01M9 21l3-6 3 2v4M12 15l-1-3 1-4 3 3 3 1M11 8L8 10v3", eye: "M2 12s4-6.5 10-6.5S22 12 22 12s-4 6.5-10 6.5S2 12 2 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z",
   crowd: "M9 5a2.7 2.7 0 1 0 0 5.4A2.7 2.7 0 0 0 9 5zM3 19c0-3.7 2.5-5.7 6-5.7s6 2 6 5.7M16 5.6a2.4 2.4 0 0 1 0 4.6M17.5 13.6c2.2.6 3.5 2.4 3.5 5.4",
+  city: "M3 21h18M5 21V9h6v12M11 21V4h8v17M8 12.5v.01M8 16.5v.01M14 8v.01M16.5 8v.01M14 12v.01M16.5 12v.01M14 16v.01M16.5 16v.01",
   add: "M12 5v14M5 12h14", bin: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3", models: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2", level: "M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5", full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", exit: "M6 6l12 12M18 6L6 18",
 };
 const Ic = ({ n }: { n: keyof typeof P }) => <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>;
@@ -18,7 +20,7 @@ const Ic = ({ n }: { n: keyof typeof P }) => <svg viewBox="0 0 24 24" width="20"
 /** Controls over the visit: few, large and in plain words, because clients use them. */
 export interface Adding { pick: (files: FileList) => void; /** models of the visit; one alone cannot leave */ models: { id: string; name: string; info: string; fixed?: boolean }[]; remove: (id: string) => void; /** what is being prepared now */ status: string | null; /** a decision that only the visitor can take */ ask?: { text: string; yes: string; onYes: () => void; no: string; onNo: () => void } | null }
 export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; adding?: Adding }) {
-  const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | null>(null);
+  const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | "city" | null>(null);
   const [part, setPart] = useState<"floor" | "wall" | "ceiling" | "door" | "more">("floor");
   const [lost, setLost] = useState(false);
   const [hint, setHint] = useState(true);
@@ -105,6 +107,9 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
       {ready && !follow && open === "sun" && (
 <SunPanel visit={visit!} ui={ui} />
       )}
+      {ready && !follow && open === "city" && <CityPanel visit={visit!} city={ui.city} />}
+      {ready && ui.city.wait && <div className="v-note" role="status">Carregando a vizinhança…</div>}
+      {ready && ui.city.state === "on" && ui.city.credit && <div className="v-credit">{ui.city.credit}</div>}
       {ready && !follow && open === "level" && (
         <div className="v-pop"><div className="v-levels">{ui.storeys.map((s, i) => <button key={s.name} className={i === ui.storey ? "on" : ""} onClick={() => { setOpen(null); void visit?.storey(i); }}>{s.name}</button>).reverse()}</div></div>
       )}
@@ -120,6 +125,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding }: { visit: 
           <button className={ui.crowd !== "none" ? "on" : ""} aria-expanded={open === "crowd"} onClick={() => { setLost(false); tog("crowd"); }}><Ic n="crowd" /><span>Pessoas</span></button>
           <button aria-expanded={open === "paint"} onClick={() => tog("paint")}><Ic n="paint" /><span>Acabamentos</span></button>
           <button aria-expanded={open === "sun"} onClick={() => tog("sun")}><Ic n="sun" /><span>Sol</span></button>
+          <button className={ui.city.state === "on" ? "on" : ""} aria-expanded={open === "city"} onClick={() => tog("city")}><Ic n="city" /><span>Vizinhança</span></button>
           {ui.storeys.length > 1 && <button aria-expanded={open === "level"} onClick={() => tog("level")}><Ic n="level" /><span>Pavimentos</span></button>}
         </>}
         {ready && !follow && adding && <button aria-expanded={open === "models"} title="Adicionar ou excluir modelos IFC" onClick={() => tog("models")}><Ic n="models" /><span>Modelos</span></button>}
