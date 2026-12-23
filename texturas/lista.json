@@ -3,7 +3,7 @@
 {
 "id": "marble_01",
 "de": "ph",
-"nome": "Mármore claro",
+"nome": "Pedra bege",
 "para": [
 "floor",
 "wall"
@@ -13,7 +13,7 @@
 {
 "id": "Tiles074",
 "de": "acg",
-"nome": "Mármore em placas",
+"nome": "Mármore xadrez",
 "para": [
 "floor",
 "wall"
@@ -23,7 +23,7 @@
 {
 "id": "Tiles075",
 "de": "acg",
-"nome": "Mármore em placas 2",
+"nome": "Mármore preto",
 "para": [
 "floor",
 "wall"
@@ -33,7 +33,7 @@
 {
 "id": "Tiles077",
 "de": "acg",
-"nome": "Mármore em placas 3",
+"nome": "Mármore em ondas",
 "para": [
 "floor"
 ],
@@ -42,7 +42,7 @@
 {
 "id": "marble_tiles",
 "de": "ph",
-"nome": "Mármore polido",
+"nome": "Mosaico de pedra",
 "para": [
 "floor",
 "wall"
@@ -61,7 +61,7 @@
 {
 "id": "granite_tile",
 "de": "ph",
-"nome": "Granito",
+"nome": "Granito grafite",
 "para": [
 "floor",
 "wall"
@@ -71,7 +71,7 @@
 {
 "id": "granite_tile_04",
 "de": "ph",
-"nome": "Granito escuro",
+"nome": "Granito marrom",
 "para": [
 "floor",
 "wall"
@@ -111,7 +111,7 @@
 {
 "id": "interior_tiles",
 "de": "ph",
-"nome": "Porcelanato",
+"nome": "Cerâmica na diagonal",
 "para": [
 "floor",
 "wall"
@@ -121,7 +121,7 @@
 {
 "id": "grey_tiles",
 "de": "ph",
-"nome": "Placas cinza",
+"nome": "Placas de pedra",
 "para": [
 "floor"
 ],
@@ -203,7 +203,7 @@
 {
 "id": "laminate_floor_03",
 "de": "ph",
-"nome": "Laminado 3",
+"nome": "Laminado mel",
 "para": [
 "floor"
 ],
@@ -212,7 +212,7 @@
 {
 "id": "plank_flooring",
 "de": "ph",
-"nome": "Tábua corrida",
+"nome": "Taco mesclado",
 "para": [
 "floor"
 ],
@@ -221,7 +221,7 @@
 {
 "id": "plank_flooring_02",
 "de": "ph",
-"nome": "Tábua corrida 2",
+"nome": "Tábua de pinus",
 "para": [
 "floor"
 ],
@@ -230,7 +230,7 @@
 {
 "id": "plank_flooring_04",
 "de": "ph",
-"nome": "Tábua corrida 3",
+"nome": "Tábua avermelhada",
 "para": [
 "floor"
 ],
@@ -239,7 +239,7 @@
 {
 "id": "concrete_floor_02",
 "de": "ph",
-"nome": "Concreto polido",
+"nome": "Concreto manchado",
 "para": [
 "floor"
 ],
@@ -286,7 +286,7 @@
 {
 "id": "anti_skid_tiles",
 "de": "ph",
-"nome": "Piso antiderrapante",
+"nome": "Lajota terracota",
 "para": [
 "floor"
 ],
@@ -295,7 +295,7 @@
 {
 "id": "brick_wall_10",
 "de": "ph",
-"nome": "Tijolo aparente",
+"nome": "Tijolo marrom",
 "para": [
 "wall"
 ],
@@ -304,7 +304,7 @@
 {
 "id": "brick_wall_006",
 "de": "ph",
-"nome": "Tijolo claro",
+"nome": "Tijolinho à vista",
 "para": [
 "wall"
 ],
@@ -313,7 +313,7 @@
 {
 "id": "dark_brick_wall",
 "de": "ph",
-"nome": "Tijolo escuro",
+"nome": "Tijolo preto",
 "para": [
 "wall"
 ],
@@ -359,7 +359,7 @@
 {
 "id": "clay_plaster",
 "de": "ph",
-"nome": "Reboco de barro",
+"nome": "Reboco terroso",
 "para": [
 "wall"
 ],
@@ -377,7 +377,7 @@
 {
 "id": "long_white_tiles",
 "de": "ph",
-"nome": "Azulejo longo branco",
+"nome": "Pastilha vertical",
 "para": [
 "wall"
 ],
@@ -415,7 +415,7 @@
 {
 "id": "concrete_tile_facade",
 "de": "ph",
-"nome": "Placas cimentícias",
+"nome": "Placas grafite",
 "para": [
 "wall"
 ],
@@ -424,7 +424,7 @@
 {
 "id": "exterior_wall_cladding_02",
 "de": "ph",
-"nome": "Revestimento de fachada",
+"nome": "Tijolinho escuro",
 "para": [
 "wall"
 ],
@@ -442,7 +442,7 @@
 {
 "id": "OfficeCeiling003",
 "de": "acg",
-"nome": "Forro mineral 2",
+"nome": "Forro com difusores",
 "para": [
 "ceiling"
 ],
@@ -451,7 +451,7 @@
 {
 "id": "OfficeCeiling005",
 "de": "acg",
-"nome": "Forro modular",
+"nome": "Forro com luminárias",
 "para": [
 "ceiling"
 ],
@@ -460,7 +460,7 @@
 {
 "id": "OfficeCeiling006",
 "de": "acg",
-"nome": "Forro modular 2",
+"nome": "Forro com luminárias 2",
 "para": [
 "ceiling"
 ],
@@ -490,7 +490,7 @@
 {
 "id": "american_walnut_veneer",
 "de": "ph",
-"nome": "Nogueira americana",
+"nome": "Madeira cinza",
 "para": [
 "door",
 "wall",
@@ -501,12 +501,13 @@
 {
 "id": "smoked_walnut_veneer",
 "de": "ph",
-"nome": "Nogueira fumê",
+"nome": "Nogueira com veios",
 "para": [
 "door",
 "wall"
 ],
-"m": 1
+"m": 1,
+"gira": true
 },
 {
 "id": "teak_veneer",
@@ -517,7 +518,8 @@
 "wall",
 "ceiling"
 ],
-"m": 1
+"m": 1,
+"gira": true
 },
 {
 "id": "ash_veneer",
@@ -552,7 +554,7 @@
 {
 "id": "grey_oak_veneer_01",
 "de": "ph",
-"nome": "Carvalho cinza",
+"nome": "Carvalho rosado",
 "para": [
 "door",
 "wall"
@@ -562,7 +564,7 @@
 {
 "id": "black_oak_veneer",
 "de": "ph",
-"nome": "Carvalho preto",
+"nome": "Carvalho acinzentado",
 "para": [
 "door",
 "wall"
@@ -577,12 +579,13 @@
 "door",
 "wall"
 ],
-"m": 0.5
+"m": 0.5,
+"gira": true
 },
 {
 "id": "concrete",
 "de": "ph",
-"nome": "Concreto com marcas de fôrma",
+"nome": "Concreto com tábuas verticais",
 "para": [
 "concrete",
 "wall",
@@ -614,7 +617,7 @@
 {
 "id": "concrete_wall_009",
 "de": "ph",
-"nome": "Concreto claro",
+"nome": "Concreto bege",
 "para": [
 "concrete",
 "wall"
@@ -624,7 +627,7 @@
 {
 "id": "concrete_slab_wall_02",
 "de": "ph",
-"nome": "Concreto em placas",
+"nome": "Concreto com tábuas horizontais",
 "para": [
 "concrete",
 "wall"
@@ -634,7 +637,7 @@
 {
 "id": "concrete_panels",
 "de": "ph",
-"nome": "Painéis de concreto",
+"nome": "Painéis irregulares",
 "para": [
 "concrete",
 "wall"
@@ -680,7 +683,7 @@
 {
 "id": "box_profile_metal_sheet",
 "de": "ph",
-"nome": "Telha metálica",
+"nome": "Telha metálica vermelha",
 "para": [
 "roof"
 ],
@@ -716,7 +719,7 @@
 {
 "id": "leafy_grass",
 "de": "ph",
-"nome": "Gramado com folhas",
+"nome": "Grama seca",
 "para": [
 "ground"
 ],
@@ -782,7 +785,7 @@
 {
 "id": "Concrete046",
 "de": "acg",
-"nome": "Concreto cinza uniforme",
+"nome": "Concreto esverdeado",
 "para": [
 "concrete",
 "wall",
@@ -804,17 +807,7 @@
 {
 "id": "Concrete017",
 "de": "acg",
-"nome": "Concreto escuro",
-"para": [
-"concrete",
-"wall"
-],
-"m": 2
-},
-{
-"id": "concrete_block_wall_02",
-"de": "ph",
-"nome": "Bloco de concreto",
+"nome": "Concreto azulado",
 "para": [
 "concrete",
 "wall"
@@ -834,7 +827,7 @@
 {
 "id": "PaintedMetal004",
 "de": "acg",
-"nome": "Pintura vermelha",
+"nome": "Pintura vermelha riscada",
 "para": [
 "steel",
 "door"
@@ -916,7 +909,7 @@
 {
 "id": "metal_plate_02",
 "de": "ph",
-"nome": "Chapa sem pintura",
+"nome": "Chapa oxidada",
 "para": [
 "steel"
 ],
