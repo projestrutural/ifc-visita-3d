@@ -162,7 +162,7 @@ export class Visit {
   async include(sources: VisitSource[], progress: (pct: number) => void): Promise<boolean> {
     const w = this.world; if (!w || this.dead) return false;
     const phone = matchMedia("(pointer: coarse)").matches, all = [...this.o.sources, ...sources];
-    const n = await buildWorld(sources, this.fin, phone ? ROOMY : 6e6, progress, () => !this.dead, { bearing: w.bearing, structured: all.some((s) => (s.layer ?? disciplineOf(s.meta)) === "struct") });
+    const n = await buildWorld(sources, this.fin, phone ? ROOMY : 6e6, progress, () => !this.dead, { bearing: w.bearing, structured: all.some((s) => (s.layer ?? disciplineOf(s.meta)) === "struct"), dressed: all.some((s) => (s.layer ?? disciplineOf(s.meta)) === "arch") });
     if (!n || this.dead) return false;
     while (this.busy || this.flight || this.orbit) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; } // not in the middle of a flight or in the lift
     this.o.sources.push(...sources); if (!n.blocks.length) return false;
@@ -340,7 +340,9 @@ export class Visit {
       if (main && !main.has(inside.x, inside.z)) { no("fora do bloco principal", 25); continue; } // an annex, a gatehouse, a bin store
       if (rise > 1.3 && side(sgn, 4) === null) { no("parece sacada", 8); continue; } // a balcony, not a way in
       const out = d.normal.clone().multiplyScalar(sgn), face = out.dot(front);
-      const score = face * 16 + Math.min(Math.abs(oa - ob), 9) * 0.6 + (/principal|entrada|social|hall|portaria/i.test(d.name) ? 6 : 0) - (/servi[çc]o|t[ée]cnic|lixo|g[áa]s|dep[óo]sito|garag/i.test(d.name) ? 5 : 0) - (/corta.?fogo|antip[âa]nico|emerg[êe]ncia|\bpcf\b/i.test(d.name) ? 20 : 0) + (/elevador/i.test(d.name) ? 0 : /autom[áa]tic/i.test(d.name) ? 8 : /vidro|pivotante/i.test(d.name) ? 4 : 0) + Math.min(d.width, 4) * 2 + d.leaves.length - rise * 2 - (country ? 0 : 25) - (d.width < 1.4 && w.seats.some((s) => s.kind === "basin" && Math.abs(s.height - d.base) < 1.6 && Math.hypot(s.p.x - inside.x, s.p.z - inside.z) < 3) ? 14 : 0); // a washroom with a door to the yard
+      let score = face * 16 + Math.min(Math.abs(oa - ob), 9) * 0.6 + (/principal|entrada|social|hall|portaria/i.test(d.name) ? 6 : 0) - (/servi[çc]o|t[ée]cnic|lixo|g[áa]s|dep[óo]sito|garag/i.test(d.name) ? 5 : 0) - (/corta.?fogo|antip[âa]nico|emerg[êe]ncia|\bpcf\b/i.test(d.name) ? 20 : 0) + (/elevador/i.test(d.name) ? 0 : /autom[áa]tic/i.test(d.name) ? 8 : /vidro|pivotante/i.test(d.name) ? 4 : 0) + Math.min(d.width, 4) * 2 + d.leaves.length - rise * 2 - (country ? 0 : 25) - (d.width < 1.4 && w.seats.some((s) => s.kind === "basin" && Math.abs(s.height - d.base) < 1.6 && Math.hypot(s.p.x - inside.x, s.p.z - inside.z) < 3) ? 14 : 0); // a washroom with a door to the yard
+      // A cupboard or a meter room behind a narrow outer door: nothing further than 3 m to see from inside.
+      const eye = inside.clone().setY(inside.y + 1.3); if (d.width < 1.2 && dirs.every((q) => q.dot(out) > 0.3 || (g.cast(eye, q, 9)?.distance ?? 9) < 3)) score -= 8;
       seen.push({ s: score, t: `${label(d, face)}: ${score.toFixed(1).replace(".", ",")} pontos${country ? "" : ", dá para um pátio ou lugar fechado"}` });
       if (!best || score > best.s) best = { s: score, p: inside, yaw: Math.atan2(out.x, out.z), door: d.center.clone(), out, body, walkIn: true, grand: d.width >= 1.4 || /principal|entrada|social|hall|portaria|autom[áa]tic|vidro|pivotante/i.test(d.name), note: `${d.name.trim()}, ${d.width.toFixed(2).replace(".", ",")} m, ${face > 0.7 ? "frente" : face < -0.7 ? "fundos" : "lateral"}` };
     }

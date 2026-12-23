@@ -79,7 +79,7 @@ const MEP_COLOUR: [RegExp, [number, number, number]][] = [[/DUCT|AIR|FAN|COIL|UN
 /** Linear 0–255 of an sRGB colour (vertex colours are read as linear). */
 const lin = (v: number) => Math.round(255 * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
 
-export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTriangles: number, progress: (pct: number) => void, alive: () => boolean, /** models added to a visit already open: laid out like the first ones */ with_?: { bearing: number; structured: boolean }): Promise<World | null> {
+export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTriangles: number, progress: (pct: number) => void, alive: () => boolean, /** models added to a visit already open: laid out like the first ones */ with_?: { bearing: number; structured: boolean; dressed: boolean }): Promise<World | null> {
   const buckets = new Map<string, Bucket>(), doors: Door[] = [], root = new THREE.Group();
   const box = new THREE.Box3(), archBox = new THREE.Box3(), levels = new Map<string, number[]>();
   let triangles = 0, done = 0, total = 0, bearing = with_?.bearing ?? 0, dropped = 0, extra = 0;
@@ -87,11 +87,12 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
 
   const jobs: { s: VisitSource; ids: number[]; kinds: Map<number, Kind>; metas: Map<number, ElementMeta>; rank: number }[] = [];
   const structured = !!with_?.structured || sources.some((s) => (s.layer ?? disciplineOf(s.meta)) === "struct");
+  const dressed = !!with_?.dressed || sources.some((s) => (s.layer ?? disciplineOf(s.meta)) === "arch");
   for (const s of sources) {
     const d = s.layer ?? disciplineOf(s.meta), by = new Map<number, { ids: number[] }>(), kinds = new Map<number, Kind>(), metas = new Map<number, ElementMeta>();
     for (const m of s.meta) {
       if (s.hidden.has(m.id)) continue;
-      const k = kindOf(m, d, structured);
+      const k = kindOf(m, d, structured, dressed);
       if (!k) continue;
       kinds.set(m.id, k); metas.set(m.id, m);
       const rank = k === "wall" ? 0 : k === "door" ? 1 : layerOf(k) === "arch" ? 3 : layerOf(k) === "struct" ? 4 : 5; // doors before the rest, so that handles find their leaf; // architecture first: it always fits
@@ -323,14 +324,15 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
   }
   // Levels closer than 1 m are one floor to who walks on it (tanks, sills, steps): it keeps the name with most doors.
   const storeys: { name: string; y: number; doors: number; roof?: boolean }[] = [];
-  for (const s of [...levels].map(([name, ys]) => ({ name, y: ys.sort((a, b) => a - b)[Math.floor(ys.length / 2)]!, doors: ys.length })).sort((a, b) => a.y - b.y)) {
+  for (const s of [...levels].flatMap(([name, ys]) => floorsOf(name, ys)).sort((a, b) => a.y - b.y)) {
     const p = storeys[storeys.length - 1]; if (!p || s.y - p.y > 1) storeys.push(s); else if (s.doors > p.doors) storeys[storeys.length - 1] = s;
   }
   // Doors left hundreds of metres above everything (another height reference) are not floors of this building.
   for (let i = 1; i < storeys.length; i++) if (storeys[i]!.y - storeys[i - 1]!.y > 60) { const n = (l: typeof storeys) => l.reduce((s, x) => s + x.doors, 0), low = storeys.slice(0, i), up = storeys.slice(i); storeys.splice(0, storeys.length, ...(n(low) >= n(up) ? low : up)); i = 0; }
+  if (!storeys.length) storeys.push(...await slabLevels(sources));
   storeys.push(...await roofLevels(sources, blocks, storeys[storeys.length - 1]?.y ?? -Infinity));
   const named = storeys.find((s) => /t[ée]rreo|ground|implanta|pilotis/i.test(s.name));
-  const groundY = (named ?? storeys.find((s) => !/sub|garag|cisterna|funda/i.test(s.name)) ?? { y: archBox.isEmpty() ? box.min.y : archBox.min.y }).y;
+  const groundY = (named ?? storeys.find((s) => !/sub|garag|cisterna|funda|po[çc]o/i.test(s.name)) ?? storeys[0] ?? { y: archBox.isEmpty() ? box.min.y : archBox.min.y }).y;
   return { root, blocks, doors, box, archBox: archBox.isEmpty() ? box.clone() : archBox, storeys, groundY, triangles, bearing, dropped, original, cut, roofs, doorKinds, byKind, fixedNames: [...fixedNames], seats, computers, care };
 }
 
@@ -365,6 +367,27 @@ async function roofLevels(sources: VisitSource[], blocks: Block[], last: number)
     o.name = fit?.name ?? (out.length > 1 ? `Cobertura ${out.indexOf(o) + 1}` : "Cobertura"); used.add(o.name);
   }
   return out;
+}
+
+/** One name for floors at several heights, as in federated files where every block calls its floor "TIPO": each height is a floor, numbered from below. A few doors out of place do not make one. */
+function floorsOf(raw: string, ys: number[]): { name: string; y: number; doors: number }[] {
+  const name = raw.replace(/[\s\u3164\u200b]+$/, ""), g: number[][] = []; for (const y of [...ys].sort((a, b) => a - b)) { const l = g[g.length - 1]; if (l && y - l[l.length - 1]! < 1.8) l.push(y); else g.push([y]); }
+  const most = Math.max(...g.map((l) => l.length)), mid = (l: number[]) => l[l.length >> 1]!, big = g.filter((l) => l.length >= Math.max(3, most * 0.25));
+  return big.length < 2 ? [{ name, y: mid([...ys].sort((a, b) => a - b)), doors: ys.length }] : big.map((l, i) => ({ name: `${name} ${i + 1}`, y: mid(l), doors: l.length }));
+}
+
+/** Floors of a model with no doors, a bare structure: the heights where slabs cover a good part of the plan. */
+async function slabLevels(sources: VisitSource[]): Promise<{ name: string; y: number; doors: number }[]> {
+  const l: { y: number; a: number; name: string }[] = [];
+  for (const s of sources) {
+    const m = s.meta.filter((x) => !s.hidden.has(x.id) && /SLAB/.test(x.type) && !/escada|stair|landing|patamar|rampa/i.test(`${x.name} ${x.family}`)); if (!m.length) continue;
+    const bs = await s.model.getBoxes(m.map((x) => x.id)); bs.forEach((b, i) => { const a = (b.max.x - b.min.x) * (b.max.z - b.min.z); if (!b.isEmpty() && a > 1 && b.max.y - b.min.y < 1.5) l.push({ y: b.max.y, a, name: m[i]!.storey.replace(/[\s\u3164\u200b]+$/, "") }); });
+  }
+  const g: (typeof l)[] = []; for (const x of l.sort((p, q) => p.y - q.y)) { const k = g[g.length - 1]; if (k && x.y - k[k.length - 1]!.y < 1) k.push(x); else g.push([x]); }
+  const area = (k: typeof l) => k.reduce((s, x) => s + x.a, 0), most = Math.max(0, ...g.map(area));
+  const out = g.filter((k) => area(k) > most * 0.2).map((k) => { const by = new Map<string, number>(); for (const x of k) by.set(x.name, (by.get(x.name) ?? 0) + x.a * (/funda|estaca|bloco/i.test(x.name) ? 0.1 : 1)); return { name: [...by].sort((p, q) => q[1] - p[1])[0]![0], y: k[k.length - 1]!.y, doors: 0 }; });
+  const seen = new Map<string, number>(), same = (n: string) => out.filter((o) => o.name === n).length, names = out.map((o) => { if (!o.name) return ""; const k = (seen.get(o.name) ?? 0) + 1; return seen.set(o.name, k), same(o.name) > 1 ? `${o.name} ${k}` : o.name; });
+  return out.map((o, i) => ({ ...o, name: names[i] || `Nível ${i + 1}` }));
 }
 
 /** Direction most wall faces follow (radians, modulo a right angle), so floor pieces line up with the walls. */

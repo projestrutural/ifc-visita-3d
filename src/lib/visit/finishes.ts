@@ -104,9 +104,14 @@ export function disciplineOf(meta: ElementMeta[], name = ""): Layer {
 export const visitShows = (type: string, layer: Layer) => SHOW_ANYWAY.has(type) || (layer !== "arch" && type === "IFCBUILDINGELEMENTPROXY");
 
 /** null = not shown in the visit. Floors and ceilings are told apart later, by which way each face looks. */
-export function kindOf(m: ElementMeta, model: Layer, structured = false): Kind | null {
+export function kindOf(m: ElementMeta, model: Layer, structured = false, /** an architectural model is there too: it brings the real doors and windows */ dressed = false): Kind | null {
   const t = m.type, n = `${m.name ?? ""} ${m.family}`.toLowerCase();
   if (SKIP.test(t)) return null;
+  if (model === "struct") {
+    if (/PLATE|MEMBER|PROXY/.test(t) && /\bbarras? (vertica|horizonta|longitudina|de a[çc]o)|vergalh|armadura|\bestribo|\brebar\b/.test(n)) return null; // reinforcement drawn as plates
+    // What marks an opening in the structure must not close it as if it were concrete.
+    if (/DOOR/.test(t)) return dressed ? null : "door"; if (/WINDOW/.test(t)) return dressed ? null : "glass";
+  }
   const steel = /\ba[çc]o\b|steel|met[áa]lic|\bperfil\b|treli[çc]a|ter[çc]a|\b(w|hp|ipe|ipn|hea|heb|ue|cs|vs) ?\d{2,3}\b/.test(n);
   if (/SANITARYTERMINAL|IFCFLOWTERMINAL$/.test(t)) return "ceramic";
   if (MEP.test(t)) return "mep";
