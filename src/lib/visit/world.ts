@@ -138,9 +138,9 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
     const small = kind === "door" || kind === "frame" || kind === "generic" || kind === "rail", dense = small || kind === "furniture" || kind === "ceramic" || kind === "mep";
     // Tactile paving comes with every stud as a round solid of its own: hundreds of thousands of triangles a few millimetres wide.
     const speck = kind === "generic" && tris > 14 && tris < 250 && span(raw.positions) < 0.08;
-    if ((!dense && !(kind === "glass" && tris >= 250)) || (tris < 250 && !speck)) return raw;
+    if ((!dense && !(kind === "glass" && tris >= 250)) || (tris < (kind === "mep" ? 60 : 250) && !speck)) return raw;
     const key = md.representationId === undefined ? "" : `${s.id}|${md.representationId}|${small}`; let r = key ? light.get(key) : undefined;
-    if (!r) { r = speck ? lighter(raw, 12, 0.006, 0.02) : kind === "glass" ? lighter(raw, 200, 0.004, 0.02) : small ? lighter(raw, 300, 0.003, 0.012) : lighter(raw, 900, 0.008, 0.03); if (key) light.set(key, r); }
+    if (!r) { r = speck ? lighter(raw, 12, 0.006, 0.02) : kind === "glass" ? lighter(raw, 200, 0.004, 0.02) : kind === "mep" ? tube(raw) : small ? lighter(raw, 300, 0.003, 0.012) : lighter(raw, 900, 0.008, 0.03); if (key) light.set(key, r); }
     return r;
   };
   const seats: Seat[] = [], computers: World["computers"] = []; let care = 0;
@@ -216,14 +216,22 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
     return any;
   });
 
-  let first = !with_;
+  let first = !with_, pipes = jobs.filter((j) => j.rank === 5).length; const room = maxTriangles / 2; // structure and services have a budget of their own: X-ray depends on them
   for (const job of jobs) {
+    // Services share what the structure left: each model gets its part, the large runs before the small fittings.
+    let limit = room;
+    if (job.rank === 5) {
+      limit = extra + Math.max(0, room - extra) / pipes--;
+      const size = new Map<number, number>(), d = new THREE.Vector3();
+      for (let i = 0; i < job.ids.length; i += 2000) { if (!alive()) return null; const l = job.ids.slice(i, i + 2000); (await job.s.model.getBoxes(l)).forEach((b, k) => size.set(l[k]!, b.isEmpty() ? 0 : b.getSize(d).length())); }
+      job.ids = [...job.ids].sort((a, b) => size.get(b)! - size.get(a)!);
+    }
     if (job.rank === 2) job.ids = [...(loose.get(job.s) ?? [])];
     job.s.model.object.updateMatrixWorld(true);
     const mw = job.s.model.object.matrixWorld;
     for (let i = 0; i < job.ids.length; i += 200) {
       if (!alive()) return null;
-      if (job.rank >= 4 && extra > maxTriangles / 2) { /* structure and services have a budget of their own: X-ray depends on them */ dropped += job.ids.length - i; done += job.ids.length - i; break; }
+      if (job.rank >= 4 && extra > limit) { dropped += job.ids.length - i; done += job.ids.length - i; break; }
       const before = triangles, ids = job.ids.slice(i, i + 200), geos = await job.s.model.getItemsGeometry(ids);
       // Read one element at a time, so only one is held in memory.
       const items = { *[Symbol.iterator]() { for (let k = 0; k < geos.length; k++) { const meshes = geos[k]!, id = meshes[0]?.localId ?? ids[k]!; geos[k] = []; yield { id, parts: partsOf(job.s, meshes, mw, job.kinds.get(id)) }; } } };
@@ -498,6 +506,12 @@ function readOpen(parts: Part[], b: THREE.Box3) {
   return { door: { center, normal, along, width: z - a, base: b.min.y }, plane: edge, side, leaves, frame };
 }
 
+/** Pipes, ducts and their fittings: some eight sides around are enough, whatever the bore. */
+function tube(m: Raw): Raw {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < m.positions.length; i++) { const v = m.positions[i]!, k = i % 3; if (v < lo[k]!) lo[k] = v; if (v > hi[k]!) hi[k] = v; }
+  const bore = [0, 1, 2].map((k) => hi[k]! - lo[k]!).sort((a, b) => a - b)[0]!, most = Math.max(0.004, Math.min(0.06, bore / 3.2));
+  return lighter(m, 60, most / 2, most);
+}
 const SEAT = /cadeira|poltrona|sof[áa]|\bassento|\bbanco\b|banqueta|longarina|\bchair|\bstool|\bbench|armchair/;
 /** Places on a chair, sofa or bench: the seat is the level face at knee height, the back rises on one side of it. */
 function readSeats(parts: Part[], b: THREE.Box3, src: string): Seat[] {

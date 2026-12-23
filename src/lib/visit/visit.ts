@@ -27,6 +27,8 @@ interface Tour { legs: TourLeg[]; leg: number; at: number; turn: number; v: numb
 export interface VisitUi { /** finish of the doors */ leaf: DoorFinish; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "follow"; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
 export interface VisitOptions { renderer: THREE.WebGLRenderer; host: HTMLElement; sources: VisitSource[]; origin: THREE.Vector3; from: { position: THREE.Vector3; target: THREE.Vector3 }; /** place and north read from the IFC */ site?: SiteHint; /** where the files of the people come from, when not from the site itself */ people?: PeopleFile; onUi: (u: VisitUi) => void; onState?: (s: VisitState) => void; start?: VisitState; following?: boolean }
 
+/** Triangles for a phone, twice as many when it says it has memory to spare. Half of them are for structure and services. */
+const ROOMY = ((navigator as { deviceMemory?: number }).deviceMemory ?? 4) >= 8 ? 3e6 : 1.5e6;
 /** Failed glimpses in a row before a block counts as hidden. */
 const BLIND = 28;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -104,7 +106,7 @@ export class Visit {
 
   async start() {
     const phone = this.level === 1;
-    const w = await buildWorld(this.o.sources, this.fin, phone ? 1.5e6 : 6e6, (pct) => { if (pct !== this.ui.pct) this.set({ pct }); }, () => !this.dead);
+    const w = await buildWorld(this.o.sources, this.fin, phone ? ROOMY : 6e6, (pct) => { if (pct !== this.ui.pct) this.set({ pct }); }, () => !this.dead);
     if (!w || this.dead) return;
     if (!w.blocks.length) { this.set({ phase: "empty" }); return; }
     if (!w.storeys.length) w.storeys.push({ name: "Pavimento", y: w.groundY, doors: 0 });
@@ -126,7 +128,7 @@ export class Visit {
   async include(sources: VisitSource[], progress: (pct: number) => void): Promise<boolean> {
     const w = this.world; if (!w || this.dead) return false;
     const phone = matchMedia("(pointer: coarse)").matches, all = [...this.o.sources, ...sources];
-    const n = await buildWorld(sources, this.fin, phone ? 1.5e6 : 6e6, progress, () => !this.dead, { bearing: w.bearing, structured: all.some((s) => (s.layer ?? disciplineOf(s.meta)) === "struct") });
+    const n = await buildWorld(sources, this.fin, phone ? ROOMY : 6e6, progress, () => !this.dead, { bearing: w.bearing, structured: all.some((s) => (s.layer ?? disciplineOf(s.meta)) === "struct") });
     if (!n || this.dead) return false;
     while (this.busy || this.flight) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; } // not in the middle of a flight or in the lift
     this.o.sources.push(...sources); if (!n.blocks.length) return false;
