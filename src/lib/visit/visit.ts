@@ -16,6 +16,8 @@ import { Avatar, type PeopleFile } from "./avatar";
 import { personOf } from "./people";
 import { Crowd, type Amount } from "./crowd";
 import { EYE, Ground, type Plan } from "./ground";
+import { assignWays } from "./escalators";
+import { Mirror, teachSpot } from "./mirror";
 import { Cabin, findLifts, plain, type Lift, type LiftStop } from "./lifts";
 import { daylight, northVector, sunAt, sunVector, today, type SunPlace } from "./solar";
 import type { SiteHint } from "./door-hints";
@@ -113,8 +115,8 @@ export class Visit {
     if (!w || this.dead) return;
     if (!w.blocks.length) { this.set({ phase: "empty" }); return; }
     if (!w.storeys.length) w.storeys.push({ name: "Pavimento", y: w.groundY, doors: 0 });
-    this.world = w; this.ground = new Ground(w); this.lifts = findLifts(w, this.ground);
-    this.scene.add(w.root);
+    this.world = w; assignWays(w.belts); this.ground = new Ground(w); this.lifts = findLifts(w, this.ground);
+    this.scene.add(w.root); this.glaze();
     this.veil(w.blocks);
     this.entry = this.findEntry(w);
     if (this.entry.walkIn && !w.blocks.some((b) => b.kind === "site")) { const o = this.entry.door.clone().addScaledVector(this.entry.out, 1.3), y = this.ground.height(o.x, this.entry.p.y, o.z, 1.2); if (y !== null) w.groundY = Math.min(y, this.entry.p.y); } // the lawn meets the main door
@@ -167,7 +169,7 @@ export class Visit {
     while (this.busy || this.flight || this.orbit) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; } // not in the middle of a flight or in the lift
     this.o.sources.push(...sources); if (!n.blocks.length) return false;
     const bare = !w.doors.length && n.doors.length > 0, deep = bare || n.blocks.some((b) => b.kind === "site" || (b.kind === "floor" && b.box.min.y < w.groundY - 1.5));
-    w.blocks.push(...n.blocks); w.doors.push(...n.doors); w.box.union(n.box); w.root.add(n.root);
+    w.blocks.push(...n.blocks); w.doors.push(...n.doors); w.belts.push(...n.belts); assignWays(w.belts); w.box.union(n.box); w.root.add(n.root);
     if (n.blocks.some((b) => b.kind === "wall")) w.archBox.union(n.archBox);
     w.triangles += n.triangles; w.original += n.original; w.dropped += n.dropped; w.cut += n.cut; w.roofs += n.roofs; w.fixedNames.push(...n.fixedNames); w.seats.push(...n.seats); w.computers.push(...n.computers); w.care += n.care;
     for (const k of Object.keys(n.doorKinds) as (keyof typeof n.doorKinds)[]) w.doorKinds[k] += n.doorKinds[k];
@@ -188,7 +190,7 @@ export class Visit {
     for (const v of this.veils.filter((x) => shapes.has(x.mesh.geometry))) this.scene.remove(v.mesh); const kept = this.veils.filter((x) => !shapes.has(x.mesh.geometry)); this.veils.splice(0, this.veils.length, ...kept);
     for (const b of out) { b.mesh.removeFromParent(); b.geometry.dispose(); }
     for (const d of away) for (const l of d.leaves) { l.group.traverse((x) => (x as THREE.Mesh).geometry?.dispose()); l.group.removeFromParent(); }
-    const stay = w.blocks.filter((b) => !out.has(b)), doors = w.doors.filter((d) => d.src !== id); w.blocks.splice(0, w.blocks.length, ...stay); w.doors.splice(0, w.doors.length, ...doors); this.lent.length = this.veiled.length = 0;
+    const stay = w.blocks.filter((b) => !out.has(b)), doors = w.doors.filter((d) => d.src !== id); w.blocks.splice(0, w.blocks.length, ...stay); w.doors.splice(0, w.doors.length, ...doors); for (const e of w.belts) if (e.src === id) e.dispose(); w.belts = w.belts.filter((e) => e.src !== id); assignWays(w.belts); this.lent.length = this.veiled.length = 0;
     w.seats = w.seats.filter((x) => x.src !== id); w.computers = w.computers.filter((x) => x.src !== id);
     w.box.makeEmpty(); w.archBox.makeEmpty(); w.triangles = 0; for (const k of Object.keys(w.byKind) as Kind[]) delete w.byKind[k];
     for (const b of stay) { w.box.union(b.box); if (b.kind === "wall") w.archBox.union(b.box); const n = (b.geometry.index?.count ?? 0) / 3; w.triangles += n; w.byKind[b.kind] = (w.byKind[b.kind] ?? 0) + n; }
@@ -202,7 +204,7 @@ export class Visit {
   }
   /** After models came or went: everything worked out from the scene is worked out again. */
   private settle(deep: boolean) {
-    const w = this.world!, g = this.ground!; g.furniture(!this.ui.xray);
+    const w = this.world!, g = this.ground!; g.furniture(!this.ui.xray); this.glaze();
     if (deep) { for (const m of [this.soil, this.grass]) if (m) { this.scene.remove(m); m.geometry.dispose(); } this.soil = this.grass = null; this.pit = false; this.lawn(w); }
     if (deep) this.city?.reset();
     if (this.ui.palette !== "vivid") for (const b of w.blocks) if ((b.kind === "concrete" || b.kind === "steel") && !b.geometry.userData["part"]) repaint(b.geometry, this.ui.palette);
@@ -210,8 +212,11 @@ export class Visit {
     this.set({ storeys: [...w.storeys], storey: -1, dropped: w.dropped, technical: this.isTechnical(w) }); this.onStorey();
     if (this.ui.mode === "walk" && !this.ui.xray && !g.free(this.feet.x, this.feet.y, this.feet.z)) { const p = this.landing(this.feet.x, this.feet.z, this.feet.y, 3) ?? this.spot(this.feet.x, this.feet.y, this.feet.z); if (p) this.stand(p, this.yaw, this.pitch); }
   }
+  private mirror: Mirror | null = null;
+  /** Mirrors of the building, if there are any. */
+  private glaze() { this.mirror?.dispose(); this.mirror = null; if (!this.world!.blocks.some((b) => b.kind === "mirror")) return; teachSpot(); this.mirror = new Mirror(this.o.renderer, this.scene, this.world!, this.ground!, this.best === 1); if (!this.mirror.any) { this.mirror.dispose(); this.mirror = null; } }
   private isTechnical(w: World) { return w.blocks.some((b) => b.kind === "concrete" || b.kind === "steel" || b.kind === "mep"); }
-  private veil(l: Block[]) { for (const b of l) { const m = this.fin.veil.get(b.kind); if (!m) continue; const mesh = new THREE.Mesh(b.geometry, m); mesh.visible = false; mesh.matrixAutoUpdate = false; mesh.renderOrder = 2; this.scene.add(mesh); this.veils.push({ mesh, box: b.box }); } }
+  private veil(l: Block[]) { for (const b of l) { const m = this.fin.veil.get(b.kind); if (!m || b.barrier) continue; const mesh = new THREE.Mesh(b.geometry, m); mesh.visible = false; mesh.matrixAutoUpdate = false; mesh.renderOrder = 2; this.scene.add(mesh); this.veils.push({ mesh, box: b.box }); } }
 
   // ---- scenery -------------------------------------------------------------------------------------------------
   /** Lawn around the building, with a hole where there is a basement or a terrain of its own. */
@@ -786,9 +791,19 @@ export class Visit {
     }
     if (!this.world || !this.ground) return;
     const before = this.camera.matrixWorld.elements.slice();
-    if (this.remote) this.track(dt); else if (this.orbit) this.circle(dt); else if (this.flight) this.fly(dt); else if (this.hop) this.hopping(dt); else if (this.ride) { this.turnEyes(dt); this.riding(dt); this.place(dt); } else { this.turnEyes(dt); if (this.tour) this.walkTour(dt); else if (this.move) this.glide(dt); else this.walk(dt); this.place(dt); }
+    if (this.remote) this.track(dt); else if (this.orbit) this.circle(dt); else if (this.flight) this.fly(dt); else if (this.hop) this.hopping(dt); else if (this.ride) { this.turnEyes(dt); this.riding(dt); this.place(dt); } else { this.turnEyes(dt); if (this.tour) this.walkTour(dt); else if (this.move) this.glide(dt); else { this.walk(dt); this.carried(dt); } this.place(dt); }
     this.camera.updateMatrixWorld();
     if (this.camera.matrixWorld.elements.some((v, i) => Math.abs(v - before[i]!) > 1e-5)) this.dirty = 3;
+    if (this.world.belts.length || this.mirror) {
+      this.view.setFromProjectionMatrix(this.viewM.multiplyMatrices(this.camera.projectionMatrix, this.viewI.copy(this.camera.matrixWorld).invert())); let seen = false;
+      for (const e of this.world.belts) if (e.tick(dt, this.camera.position, this.view, this.ground, false)) seen = true;
+      if (seen && !this.dirty && now - this.crowdAt > 30) { this.dirty = 1; this.crowdAt = now; }
+    }
+    const glass = !!this.mirror && this.xk < 0.5 && this.mirror.aim(this.camera, this.view, dt); let me: THREE.Object3D | null = null;
+    if (glass && !this.ui.third && !this.airborne && !this.ride && !this.remote && (this.mirror!.away(this.head) ?? 99) < 30) { // the visitor shows in the mirror
+      if (!this.avatar) this.embody(); const a = this.avatar!; if (a.pose(new THREE.Vector3(this.head.x, this.head.y - EYE, this.head.z), this.yaw, dt)) this.dirty = 3; a.root.visible = false; if (a.ready) me = a.root;
+    }
+    if (this.crowd) this.crowd.glass = glass ? this.mirror!.view : null; if (this.city) this.city.glass = glass ? this.mirror!.wide : null;
     if (this.crowd) { // moving people keep the picture alive, at 30 frames a second when nothing else moves
       const seen = this.crowd.tick(dt, this.camera, this.feet, this.ui.xray || this.xk > 0.35 || this.airborne || !!this.ride, this.ui.storeys[this.ui.storey]?.y ?? this.feet.y);
       if (seen && !this.dirty && now - this.crowdAt > 30) this.dirty = 1; if (this.dirty) this.crowdAt = now;
@@ -806,6 +821,7 @@ export class Visit {
     this.share(now);
     if (this.dirty <= 0) return;
     this.dirty--;
+    if (this.mirror) { this.mirror.shine(this.sunDir, this.sun); if (glass) this.mirror.take(this.level, me); }
     if (this.composer && this.ao) { this.ao.enabled = this.xk < 0.02; this.composer.render(dt); } else this.o.renderer.render(this.scene, this.camera);
     if (this.lent.length) { for (const b of this.lent) if ((b.miss ?? 0) >= BLIND) b.mesh.visible = false; this.lent.length = 0; }
     this.tune(gap);
@@ -930,10 +946,11 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     try { localStorage.setItem("ifm-who", this.ui.who); } catch { /* private mode */ }
     return true;
   }
+  private embody() { this.avatar = new Avatar(() => { this.dirty = 3; }, this.o.people); this.scene.add(this.avatar.root); void this.avatar.wear(this.ui.who); }
   /** Camera on an arm behind the visitor, over the right shoulder; walls, ceilings and closed doors shorten the arm. */
   private rig(dt: number) {
-    if (!this.avatar) { this.avatar = new Avatar(() => { this.dirty = 3; }, this.o.people); this.scene.add(this.avatar.root); void this.avatar.wear(this.ui.who); }
-    const a = this.avatar, h = this.head, full = this.camera.aspect < 1 ? 3.4 : 3.2;
+    if (!this.avatar) this.embody();
+    const a = this.avatar!, h = this.head, full = this.camera.aspect < 1 ? 3.4 : 3.2;
     // Under a low ceiling the camera comes down to the shoulders, well clear of it.
     const away = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)), room = (d: number) => this.ground!.cast(h.clone().addScaledVector(away, d), UP, 3)?.distance ?? 3, over = this.ui.xray ? 3 : Math.min(room(0), room(Math.min(this.arm, full) * 0.5), room(Math.max(0, this.arm - 0.1)));
     const lift = Math.max(-0.05, Math.min(1, (over - 0.85) / 0.62)); if (this.arm === 0) this.raise = lift; else this.raise += (lift - this.raise) * damp(3, dt); if (Math.abs(lift - this.raise) > 0.004) this.dirty = 3;
@@ -1005,6 +1022,12 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     const { d } = this.lane; this.wantYaw += wrap(Math.atan2(-d.x, -d.z) - this.wantYaw) * damp(2.2, dt);
     return true;
   }
+  private readonly view = new THREE.Frustum(); private readonly viewM = new THREE.Matrix4(); private readonly viewI = new THREE.Matrix4(); private readonly by = new THREE.Vector3();
+  /** Standing on an escalator: the step takes the visitor along, and that counts as no walking. */
+  private carried(dt: number): number {
+    const f = this.feet, e = this.ground!.belt(f.x, f.y, f.z); if (!e) return 0;
+    const d = e.carry(f.x, f.z, dt, this.by); f.x += d.x; f.z += d.z; f.y = e.top(f.x, f.z); this.sway.x += d.x; this.sway.z += d.z; this.avatar?.drift(d); this.dirty = 3; return Math.hypot(d.x, d.z);
+  }
   private glide(dt: number) {
     const m = this.move!; m.t += dt; const k = Math.min(m.t / m.dur, 1);
     this.feet.lerpVectors(m.from, m.to, ease(k)); this.dirty = 3;
@@ -1031,9 +1054,10 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     if (left > 0.4) this.wantYaw += wrap(a.yaw - this.wantYaw) * damp(step.stair ? 3 : 1.9, dt);
     this.wantPitch += (Math.max(-0.42, Math.min(0.3, Math.atan2(target.y - this.feet.y, 1.4) * 0.6)) - this.wantPitch) * damp(2, dt);
     t.v += (Math.min(step.stair ? 0.85 : 1.25, 0.25 + left) * (off > 1.1 ? 0.15 : 1) - t.v) * damp(2.5, dt); // turns before setting off
-    let go = t.v * dt, slope = 0;
+    const lift = this.ground!.belt(this.feet.x, this.feet.y, this.feet.z); if (lift) t.v = 0.3; // carried, standing still
+    let go = t.v * dt, slope = 0; if (lift) { const d = lift.carry(this.feet.x, this.feet.z, dt, this.by); go = Math.hypot(d.x, d.z); this.sway.x += d.x; this.sway.z += d.z; this.avatar?.drift(d); }
     while (go > 0 && t.at < leg.length - 1) { const q = leg[t.at + 1]!, d = Math.hypot(q.x - this.feet.x, q.z - this.feet.z); if (d <= go + 0.01) { this.feet.x = q.x; this.feet.z = q.z; go -= d; t.at++; } else { this.feet.x += ((q.x - this.feet.x) / d) * go; this.feet.z += ((q.z - this.feet.z) / d) * go; slope = ((q.y - this.feet.y) / d) * go; go = 0; } }
-    const y = this.ground!.height(this.feet.x, this.feet.y, this.feet.z, 0.5); if (y !== null) this.feet.y = y; else this.feet.y += slope; // over a gap in the stair
+    const y = this.ground!.height(this.feet.x, this.feet.y, this.feet.z, 0.5); if (lift) this.feet.y = lift.top(this.feet.x, this.feet.z); else if (y !== null) this.feet.y = y; else this.feet.y += slope; // over a gap in the stair
     if (t.at < leg.length - 1) return;
     if (!step.pass) { t.turn = 6.5; if (step.see === "stop") { step.see = undefined; see(); } return; }
     t.leg++; t.at = 0; if (step.ride) { t.v = 0; if (this.ui.xray) this.xray(false); t.x = 0; this.board(step.ride.lift, step.ride.from, step.ride.lift.stops[step.ride.to]!); }
@@ -1146,7 +1170,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   }
 
   dispose() {
-    this.lookOff(); this.dead = true; this.city?.dispose(); this.cabin?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
+    this.lookOff(); this.dead = true; this.city?.dispose(); this.cabin?.dispose(); this.mirror?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
     const r = this.o.renderer, s = this.saved;
     this.ao?.dispose(); this.composer?.dispose(); this.env?.dispose(); this.pmrem.dispose();
     this.scene.traverse((x) => (x as THREE.Mesh).geometry?.dispose());

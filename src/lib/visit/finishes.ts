@@ -1,12 +1,13 @@
 // Visit mode: which finish each IFC element gets, and the finishes themselves.
 // IFC files usually carry flat colours only, so textures are drawn here (nothing is downloaded).
+import { looking } from "./mirror";
 import * as THREE from "three";
 import type { ElementMeta } from "../ifc-categories";
 import { concreteMaps } from "./concrete";
 import type { Cloth, Slot } from "./textures";
 
 export type Kind =
-  | "wall" | "floor" | "ceiling" | "archConcrete" | "door" | "frame" | "rail" | "glass" | "roof" | "sheet" | "clay" | "furniture" | "ceramic" | "generic" | "site" | "trim"
+  | "wall" | "floor" | "ceiling" | "archConcrete" | "door" | "frame" | "rail" | "glass" | "roof" | "sheet" | "clay" | "furniture" | "ceramic" | "generic" | "site" | "trim" | "mirror"
   | "concrete" | "steel" | "mep";
 export type Layer = "arch" | "struct" | "mep";
 export type FloorFinish = "porcelain" | "porcelainGrey" | "marble" | "granite" | "wood" | "woodDark" | "herringbone" | "cement" | "vinyl" | "carpet";
@@ -80,7 +81,7 @@ export function repaint(g: THREE.BufferGeometry, name: PaletteName) {
   const c = rgb(PALETTES[name].c); for (let i = 0; i < v.count; i++) a.set(c[part[i]!]!, i * 3); v.needsUpdate = true;
 }
 /** Kinds the visitor cannot walk through. Doors open by themselves, pipes and ducts are ignored. */
-export const SOLID = new Set<Kind>(["wall", "floor", "ceiling", "archConcrete", "frame", "rail", "glass", "roof", "sheet", "clay", "furniture", "ceramic", "generic", "site", "concrete", "steel"]);
+export const SOLID = new Set<Kind>(["wall", "floor", "ceiling", "archConcrete", "frame", "rail", "glass", "roof", "sheet", "clay", "furniture", "ceramic", "generic", "site", "concrete", "steel", "mirror"]);
 
 const MEP = /PIPE|DUCT|FLOW(?!TERMINAL$)|CABLE|VALVE|PUMP|TANK|ELECTRIC|LIGHTFIXTURE|OUTLET|FIRESUPP|AIRTERMINAL|SWITCHINGDEVICE|DISTRIBUTION|BOILER|^IFCFAN|COIL|CHILLER|JUNCTIONBOX|PROTECTIVEDEVICE|ALARM|SENSOR|ACTUATOR|CONTROLLER|COMMUNICATIONS|AUDIOVISUAL|HEATEXCHANGER|UNITARY|WASTETERMINAL|INTERCEPTOR/;
 const STRUCT = /COLUMN|BEAM|FOOTING|PILE|REINFORC|TENDON/;
@@ -235,10 +236,10 @@ const TEX: Record<TexName, () => [THREE.Texture, number]> = {
 };
 
 /** Kinds the X-ray lens opens: everything of the architecture that hides structure and services. Doors, furniture and sanitary ware are put away altogether. */
-const LENS: Kind[] = ["wall", "archConcrete", "ceiling", "floor", "roof", "sheet", "clay", "frame", "trim", "generic", "site"];
+const LENS: Kind[] = ["mirror", "wall", "archConcrete", "ceiling", "floor", "roof", "sheet", "clay", "frame", "trim", "generic", "site"];
 
 /** Who shows when two faces share the same plane (a finish drawn over a concrete wall, say): lower numbers win, always. */
-const RANK: Record<Kind, number> = { trim: 0, door: 0, frame: 0, rail: 0, glass: 0, furniture: 0, ceramic: 0, generic: 0.5, floor: 1, wall: 1.5, ceiling: 2, mep: 2.5, archConcrete: 3.5, roof: 4, sheet: 4, clay: 4, steel: 6, concrete: 6.5, site: 9 };
+const RANK: Record<Kind, number> = { mirror: 0, trim: 0, door: 0, frame: 0, rail: 0, glass: 0, furniture: 0, ceramic: 0, generic: 0.5, floor: 1, wall: 1.5, ceiling: 2, mep: 2.5, archConcrete: 3.5, roof: 4, sheet: 4, clay: 4, steel: 6, concrete: 6.5, site: 9 };
 
 export class Finishes {
   /** X-ray lens: a ball in front of the eyes, in scene coordinates. Inside it walls, floors and ceilings are a faint veil; outside, nothing changes. */
@@ -266,13 +267,14 @@ export class Finishes {
       generic: mk({ vertexColors: true }), site: mk({ map: this.tex("grass"), roughness: 1 }),
       trim: mk({ color: "#8b9096", metalness: 0.65, roughness: 0.35 }),
       concrete: mk({ map: this.cast.map, bumpMap: this.cast.bump, bumpScale: 1.6, roughness: 0.86 }), steel: mk({ map: this.tex("steel"), metalness: 0.75, roughness: 0.38 }),
+      mirror: mk({ color: "#dfe6e8", metalness: 1, roughness: 0.05 }),
       mep: mk({ vertexColors: true, roughness: 0.45, metalness: 0.15 }),
     };
     for (const [k, m] of Object.entries(this.mats) as [Kind, THREE.MeshStandardMaterial][]) { m.polygonOffset = RANK[k] > 0; m.polygonOffsetFactor = RANK[k] * 0.15; m.polygonOffsetUnits = RANK[k] * 8; }
     const cut = (m: THREE.MeshStandardMaterial, body: string, poche = false, floor = false, ceiling = false) => { // poche: cut walls look solid from above, as on a plan
       m.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, this.lens, floor ? this.under : {});
-        sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vLens;").replace("#include <project_vertex>", "#include <project_vertex>\nvLens = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+        sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vLens;").replace("#include <project_vertex>", "#include <project_vertex>\n#ifdef USE_INSTANCING\nvLens = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\nvLens = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif");
         sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vLens; uniform vec3 uC; uniform float uR; uniform float uT;").replace("#include <color_fragment>", `#include <color_fragment>\nif (vLens.y > uT) discard;\n${poche ? "if (uT < 1.0e8 && !gl_FrontFacing) diffuseColor.rgb = vec3(0.035, 0.04, 0.05);\n" : ""}float lens = distance(vLens, uC);\n${floor ? "bool below = cameraPosition.y < vLens.y; if (below) diffuseColor.rgb = texture2D(cMap, vMapUv * cRep).rgb * cCol;\n" : ""}${body}`);
         // A surface is lit from the side it is seen, however the file drew it.
         sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${floor ? "if (below) normal = nonPerturbedNormal;\n" : ""}if (dot(normal, vViewPosition) < 0.0) normal = -normal;`);
@@ -280,7 +282,8 @@ export class Finishes {
         // Ceilings get the light that floors and walls send back up, which is not computed otherwise.
         if (floor || ceiling) sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${floor ? "if (below) " : ""}totalEmissiveRadiance += diffuseColor.rgb * vec3(0.13, 0.15, 0.19);`);
       };
-      m.customProgramCacheKey = () => `visit:${poche}:${floor}:${ceiling}:${body}`;
+      if (m === this.mats.mirror) { const was = m.onBeforeCompile; m.onBeforeCompile = (sh, r) => { was.call(m, sh, r); Object.assign(sh.uniforms, looking); sh.fragmentShader = sh.fragmentShader.replace("uniform float uT;", "uniform float uT; uniform float mOn; uniform sampler2D mMap; uniform mat4 mAt; uniform vec4 mPlane;").replace("#include <opaque_fragment>", "if (mOn > 0.5 && abs(dot(vLens, mPlane.xyz) + mPlane.w) < 0.05 && dot(cameraPosition, mPlane.xyz) + mPlane.w > 0.0) { vec4 mq = mAt * vec4(vLens, 1.0); outgoingLight = min(texture2D(mMap, mq.xy / mq.w).rgb, vec3(40.0)) * vec3(0.9, 0.94, 0.93) + min(reflectedLight.directSpecular, vec3(12.0)); }\n#include <opaque_fragment>"); }; }
+      m.customProgramCacheKey = () => `${m === this.mats.mirror ? "mirror:" : ""}visit:${poche}:${floor}:${ceiling}:${body}`;
     };
     for (const [k, m] of Object.entries(this.mats) as [Kind, THREE.MeshStandardMaterial][]) if (!LENS.includes(k)) cut(m, "", k === "concrete");
     for (const k of LENS) {

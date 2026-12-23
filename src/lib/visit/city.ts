@@ -108,7 +108,7 @@ export class City {
   }
   private fail(why: string) { if (this.state === "failed") return; const m = this.mode; this.clear(); this.mode = m; this.state = "failed"; this.note = why; this.o.changed(); }
   private clear() {
-    this.job++; this.stop?.abort(); this.stop = null; if (this.tiles) { this.tiles.group.removeFromParent(); this.tiles.dispose(); this.tiles = null; } this.draco?.dispose(); this.draco = null;
+    this.job++; this.stop?.abort(); this.stop = null; if (this.tiles) { this.tiles.group.removeFromParent(); this.tiles.dispose(); this.tiles = null; this.glassy = null; } this.draco?.dispose(); this.draco = null;
     for (const t of this.trash.splice(0)) t.dispose(); this.root.clear(); this.root.position.y = 0; this.U.uOn.value = 0; this.U.uDisc.value.set(0, 0, 1e9); this.probe = 4200; this.fitY = null; this.fits = 0; this.heights.clear(); this.credit = "";
   }
 
@@ -138,10 +138,12 @@ export class City {
     const p = this.place!, a = this.o.origin, m = new THREE.Matrix4().makeTranslation(a.x + p.x, (this.fitY ?? 0) + this.lift, a.z - p.y).multiply(new THREE.Matrix4().makeRotationY(-p.north * D)).multiply(ENU).multiply(this.frame), g = this.tiles!.group;
     if (!g.matrix.equals(m)) { g.matrix.copy(m); g.updateMatrixWorld(true); this.heights.clear(); } return m;
   }
+  /** Eye behind a mirror in sight: the part of the city it shows is loaded too. */ glass: THREE.PerspectiveCamera | null = null; private glassy: THREE.PerspectiveCamera | null = null;
   tick(moving: boolean) {
     const t = this.tiles, p = this.place; if (!t || !p || (!moving && this.settled && performance.now() - this.beat < 400)) return; this.beat = performance.now();
     this.seat();
     if (this.state === "loading") this.aim(); else { t.setCamera(this.o.camera); t.setResolutionFromRenderer(this.o.camera, this.o.renderer); }
+    if (this.glass && this.state === "on") { t.setCamera(this.glass); t.setResolution(this.glass, 900, 600); this.glassy = this.glass; } else if (this.glassy) { t.deleteCamera(this.glassy); this.glassy = null; }
     t.update(); const now = performance.now();
     if (now > this.due && this.fits < 14) { this.due = now + (this.state === "loading" ? 250 : 1500); this.fit(); }
     if (this.state === "loading" && now - this.t0 > 45000) this.fail("Não encontrei a cidade fotorrealista neste lugar. Experimente Edificações 3D.");

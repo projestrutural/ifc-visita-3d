@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { MeshBVH, type ExtendedTriangle } from "three-mesh-bvh";
 import type { Kind } from "./finishes";
 import type { Block, Door, World } from "./world";
+import type { Escalator } from "./escalators";
 
 export const EYE = 1.6, STEP = 0.4, RADIUS = 0.22, TOP = 1.72;
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -149,7 +150,7 @@ export class Ground {
   private opaque: Block[] | null = null;
   /** Nothing but glass, frames and furniture between two points. Closed doors do not count as walls: they may open any moment. */
   sees(a: THREE.Vector3, b: THREE.Vector3): boolean {
-    const all = (this.opaque ??= this.every.filter((x) => ["wall", "floor", "ceiling", "archConcrete", "concrete", "roof", "sheet", "clay", "site"].includes(x.kind)));
+    const all = (this.opaque ??= this.every.filter((x) => ["wall", "floor", "ceiling", "archConcrete", "concrete", "roof", "sheet", "clay", "site", "mirror"].includes(x.kind)));
     const d = this.line.subVectors(b, a), len = d.length(); if (len < 0.05) return true; this.ray.set(a, d.divideScalar(len));
     for (const x of all) { if (!x.box.containsPoint(a) && (!this.ray.intersectBox(x.box, this.hit) || this.hit.distanceTo(a) > len)) continue; if (this.tree(x).raycastFirst(this.ray, THREE.DoubleSide, 0, len - 0.03)) return false; }
     return true;
@@ -161,12 +162,14 @@ export class Ground {
     for (let k = 0; k < 12; k++) if (this.cast(o, d.set(Math.cos(k * 0.5236 + 0.1), 0, Math.sin(k * 0.5236 + 0.1)), 35)) n++; else if (k - n >= 3) return false;
     return n >= 9;
   }
+  /** The moving steps at a place, if any. */
+  belt(x: number, y: number, z: number): Escalator | null { for (const e of this.world.belts) if (e.holds(x, y, z)) return e; return null; }
   /** Way up or down a stair (or a ramp) from the floor of `plan` to the level `target`: the foot, as a square of the plan, and the points from there to the landing. */
   async climb(plan: Plan, start: number, target: number, alive: () => boolean, work = 4, rest = 12): Promise<{ foot: number; path: THREE.Vector3[] } | null> {
     const y0 = plan.level, up = target > y0 ? 1 : -1, C = plan.size / 2, dist = plan.reach(start), o = plan.origin;
     interface Node { i: number; j: number; y: number; cost: number; from: Node | null; foot: number; skip?: boolean }
     const best = new Map<string, number>(), key = (i: number, j: number, y: number) => `${i},${j},${Math.round(y / 0.5)}`, heap: Node[][] = [], put = (n: Node) => { const k = key(n.i, n.j, n.y), b = best.get(k); if (b !== undefined && b <= n.cost) return; best.set(k, n.cost); (heap[Math.floor(n.cost)] ??= []).push(n); };
-    plan.cells.forEach((c, k) => { const d = (c.y - y0) * up; if (d > 0.24 && d <= 0.61 && Number.isFinite(dist[k]!)) put({ i: c.i * 2, j: c.j * 2, y: c.y, cost: dist[k]! * 0.6, from: null, foot: k }); });
+    plan.cells.forEach((c, k) => { const d = (c.y - y0) * up; if (d > 0.24 && d <= 0.61 && Number.isFinite(dist[k]!) && (this.belt(c.x, c.y, c.z)?.way ?? up) === up) put({ i: c.i * 2, j: c.j * 2, y: c.y, cost: dist[k]! * 0.6, from: null, foot: k }); });
     const roomy = new Map<string, boolean>(); let t = performance.now(), n = 0;
     for (let d = 0; d < heap.length && n < 60000; d++) for (let q = 0; q < (heap[d]?.length ?? 0); q++) {
       const c = heap[d]![q]!; if (best.get(key(c.i, c.j, c.y))! < c.cost - 1e-9) continue; n++;
@@ -182,8 +185,9 @@ export class Ground {
           const x = X + a * m * C, z = Z + b * m * C, h = this.height(x, c.y, z, STEP); if (h === null) continue;
           if (m > 1 && len > 1) break;
           const e = (h - y0) * up; if (Math.abs(h - c.y) > 0.4 || e < 0.12 || e > (target - y0) * up + 0.35 || !this.free(x, h, z, 0.2)) break;
+          const on = this.belt(x, h, z); if (on && on.way !== up) break; // never against the escalator
           const i = c.i + a * m, j = c.j + b * m, k = key(i, j, h); let r = roomy.get(k); if (r === undefined) roomy.set(k, (r = this.free(x, h, z, 0.42)));
-          put({ i, j, y: h, cost: c.cost + len * m * (r ? 1 : 2.5) * (m > 1 ? 2 : 1), from: c, foot: c.foot }); break;
+          put({ i, j, y: h, cost: c.cost + len * m * (on ? 0.6 : r ? 1 : 2.5) * (m > 1 ? 2 : 1), from: c, foot: c.foot }); break;
         }
       }
       if (performance.now() - t > work) { await new Promise((ok) => setTimeout(ok, rest)); if (!alive()) return null; t = performance.now(); }

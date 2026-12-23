@@ -127,6 +127,8 @@ export class Avatar {
     if (this.head) this.head.rotateX(this.look);
     return go > 0.01;
   }
+  /** Carried along by an escalator: that much of the way is not walked. */
+  drift(d: THREE.Vector3) { this.at.x += d.x; this.at.z += d.z; }
   get ready() { return !!this.acts; }
   private look_: Look | null = null;
   private strip() { const m = this.mesh; if (!m) return; this.mixer?.stopAllAction(); this.mixer = null; this.acts = null; this.head = null; this.mesh = null; m.removeFromParent(); m.skeleton.dispose(); this.look_?.dispose(); this.look_ = null; }

@@ -19,7 +19,7 @@ export async function drawFloor(w: World, storey: number, name: string, y: numbe
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, t = performance.now();
   const grow = (u: number, v: number) => { u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); };
   for (const b of w.blocks) {
-    const k = b.kind, solid = k === "wall" || k === "archConcrete" || k === "concrete" || k === "steel", pane = k === "glass" || k === "frame" || k === "rail", thing = k === "furniture" || k === "ceramic", ground = k === "floor" || (roof && (k === "sheet" || k === "clay" || k === "roof"));
+    const k = b.kind, solid = k === "wall" || k === "archConcrete" || k === "concrete" || k === "steel", pane = k === "glass" || k === "mirror" || k === "frame" || k === "rail", thing = k === "furniture" || k === "ceramic", ground = k === "floor" || (roof && (k === "sheet" || k === "clay" || k === "roof"));
     if (!solid && !pane && !thing && !ground) continue;
     const cut = y + (thing ? 0.42 : k === "rail" ? 0.8 : roof ? 0.75 : 1.35), P = (b.geometry.getAttribute("position") as THREE.BufferAttribute).array, N = (b.geometry.getAttribute("normal") as THREE.BufferAttribute).array, I = b.geometry.index!.array;
     if (ground ? b.box.max.y < y - tol - 0.05 || b.box.min.y > y + tol + 0.05 : b.box.min.y > cut || b.box.max.y < cut) continue;
