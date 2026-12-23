@@ -24,4 +24,6 @@ async function one(t) {
   } catch (e) { rmSync(dir, { recursive: true, force: true }); console.warn(`fora: ${t.id} (${e.message})`); return null; }
 }
 for (let i = 0; i < list.length; i += 6) done.push(...await Promise.all(list.slice(i, i + 6).map(one)));
-const ok = done.filter(Boolean); writeFileSync(`${OUT}/lista.json`, JSON.stringify({ texturas: ok })); console.log(`texturas: ${ok.length} de ${list.length}`);
+const ok = done.filter(Boolean); writeFileSync(`${OUT}/lista.json`, JSON.stringify({ texturas: ok })); const NAMES = { floor: "Piso", wall: "Paredes", ceiling: "Teto", door: "Portas", concrete: "Concreto", steel: "Aço", roof: "Cobertura", ground: "Terreno" };
+writeFileSync(`${OUT}/index.html`, `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Texturas do Tour virtual IFC 3D</title><style>body{font:14px system-ui;margin:16px;color:#14181f}h2{font-size:17px;margin:18px 0 8px}div{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}figure{margin:0;font-size:11px;line-height:1.25}img{width:100%;aspect-ratio:1;border-radius:6px}</style><h1 style="font-size:20px">Texturas do Tour virtual IFC 3D</h1>${Object.entries(NAMES).map(([k, n]) => `<h2>${n}</h2><div>${ok.filter((t) => t.para[0] === k).map((t) => `<figure><img src="${t.id}/mini.webp" alt="">${t.nome}</figure>`).join("")}</div>`).join("")}<p>Poly Haven e ambientCG, uso livre (CC0).</p></html>`);
+console.log(`texturas: ${ok.length} de ${list.length}`);
