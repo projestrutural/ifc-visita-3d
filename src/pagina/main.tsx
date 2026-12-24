@@ -14,6 +14,7 @@ import { placeOf } from "@app/lib/visit/solar";
 import { useNotes } from "@app/useNotes";
 import { INSIDE, tell, TOUR } from "./frame";
 import { useMeet } from "./useMeet";
+import { useUnreal } from "./useUnreal";
 import workerUrl from "./convert.worker?worker&url";
 import "@app/styles.css";
 import "./page.css";
@@ -60,6 +61,7 @@ function App() {
     window.addEventListener("message", hear); return () => window.removeEventListener("message", hear);
   }, []);
   const meet = useMeet(visit, ui?.phase === "ready" && ui.mode !== "enter", ui?.who);
+  const unreal = useUnreal(visit, () => tour?.title ?? "");
   const patch = (id: string, p: Partial<Item>) => setItems((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
   useEffect(() => { void (async () => {
@@ -232,7 +234,7 @@ function App() {
           {text && <textarea readOnly value={text} rows={8} onFocus={(e) => e.target.select()} aria-label="Resultado para copiar" />}
           {!items.length && <p className="t-small">Os arquivos são lidos só neste aparelho e não são enviados. Arquitetura, estrutura e instalações podem vir em arquivos separados.</p>}</>}
         </section>
-        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={INSIDE ? undefined : adding} notes={marks} meet={meet} /></div>}
+        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={INSIDE ? undefined : adding} notes={marks} meet={meet} unreal={unreal} /></div>}
       </main>
     </div>
   );

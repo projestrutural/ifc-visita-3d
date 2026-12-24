@@ -1,6 +1,7 @@
 // Visit mode ("Visitar"): walk through the open models like the scenery of a game, in finishes instead of model colours.
 // It borrows the viewer's renderer and gives it back untouched. `state()` / `follow()` carry the whole scene in a few numbers,
 // for the shared link (start here) and the live presentation (everyone sees what the presenter sees).
+import type { SceneParts } from "./cena";
 import * as THREE from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -593,6 +594,8 @@ export class Visit {
   leaf(door: DoorFinish) { this.fin.setDoor(door); this.set({ leaf: door }); }
   private crowd: Crowd | null = null; private crowdAt = 0; private shove = 0;
   /** How many people live in the building. False when they could not be loaded. */
+  /** What another engine needs to draw this visit: the building as it stands now, the sun and the visitor. */
+  sceneParts(): SceneParts { const w = this.world!; return { root: w.root, skip: new Set(w.blocks.filter((b) => b.barrier).map((b) => b.mesh)), feet: this.feet.clone(), yaw: this.yaw, sun: this.sunDir.clone(), night: this.sunDir.y < 0.03 }; }
   async people(amount: Amount): Promise<boolean> {
     if (!this.world || !this.ground) return false;
     if (!this.crowd) { const c = (this.crowd = new Crowd(this.world, this.ground, this.touch, () => { if (!this.dead && this.crowd === c && (this.ui.crowd !== c.amount || this.ui.gathering !== c.busy)) this.set({ crowd: c.amount, gathering: c.busy }); this.dirty = 3; }, this.o.people)); this.scene.add(c.root); }
