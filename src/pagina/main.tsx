@@ -136,7 +136,7 @@ function App() {
     const stand = await standing(v.model(x.id)!, x.meta!); patch(x.id, { note: undefined, stand, ...place(stand, base), fix: undefined, move }); v.fit();
   };
   // Models handed over by IFC Merger: already converted, placed and filtered. The visit opens by itself.
-  const [tour, setTour] = useState<Omit<Tour, "models"> | null>(null), [wait, setWait] = useState(TOUR ? "Recebendo os modelos do IFC Merger…" : ""), asked = useRef(false);
+  const [tour, setTour] = useState<Omit<Tour, "models"> | null>(null), [wait, setWait] = useState(TOUR ? "Recebendo os modelos…" : ""), asked = useRef(false);
   useEffect(() => {
     if (!ready || !TOUR || asked.current) return; asked.current = true;
     void (async () => {

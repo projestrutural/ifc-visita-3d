@@ -22,12 +22,15 @@ interface Human {
   /** seconds left in what is being done */ left: number; path: THREE.Vector3[] | null; at: number; aside: number; place: Place | null; seated: boolean; goal: Place | null; /** after the walk */ then: Clip; thenYaw: number | null; mate: Human | null; say: number; /** getting in or out of a chair */ slide: { a: THREE.Vector3; b: THREE.Vector3; yaw0: number; yaw1: number; t: number; dur: number; out: boolean } | null;
   /** heading for an escalator */ belt: Escalator | null; /** on one: walking onto it, carried, walking off, or waiting on a floor that is not the visitor's */ ride: { e: Escalator; u: number; step: "on" | "go" | "off" | "stay"; to: THREE.Vector3 } | null;
   /** a patient: the bed, the sheet over the body and how it lies */ bed?: { bed: Bed; sheet: THREE.Mesh; /** the sheet already lies on this look */ on: number; q: THREE.Quaternion; rise: number; bend: number };
+  /** in the picture, as far as is known; `miss`: looks in a row that hit a wall; `ghost`: came into view with no body free, and stays out until it leaves the view again; `go`: leaves the visit as soon as nobody sees it */ view: boolean; miss: number; ghost: boolean; go?: true;
   body: Body | null; seen: number; looked: number; d: number; held: number; /** seconds waiting at a door */ wait: number; glance: number;
 }
 interface Body { who: number; root: THREE.Group; mesh: THREE.SkinnedMesh; mixer: THREE.AnimationMixer; acts: Map<string, { a: THREE.AnimationAction; pace: number; w: number }>; head: THREE.Bone | null; look: number; busy: Human | null; due: number; fresh: boolean }
 
 /** From this many chairs on, a room is a place where people gather. */
 const GATHER = 8;
+/** looks in a row that must hit a wall before somebody counts as hidden */
+const MISSES = 7;
 /** Which way the back bends forward. */
 const FLEX = 1;
 const U = new THREE.Vector3(), W = new THREE.Vector3();
@@ -116,7 +119,7 @@ export class Crowd {
   }
 
   /** Works out the floor around the visitor and brings its people in. Those already there go on with what they were doing. */
-  private async settle(feet: THREE.Vector3) {
+  private async settle(feet: THREE.Vector3, landed = performance.now() - this.leapt < 1500) {
     const job = ++this.job, alive = () => !this.dead && this.job === job; this.busy = true; this.centre.copy(feet); this.changed();
     const start = feet.clone(), floor = this.world.storeys.reduce((b, s) => (Math.abs(s.y - feet.y) < Math.abs(b - feet.y) ? s.y : b), 1e9);
     if (feet.y - floor > 0.1 && feet.y - floor < 0.9) for (let k = 0; k < 24; k++) { const r = 0.5 + (k >> 3) * 0.6, x = feet.x + Math.cos(k * 0.785) * r, z = feet.z + Math.sin(k * 0.785) * r, h = this.ground.height(x, floor + 0.05, z, 0.2); if (h !== null && this.ground.free(x, h, z)) { start.set(x, h, z); break; } } // the visitor stands on a low piece of furniture
@@ -158,22 +161,24 @@ export class Crowd {
     for (const h of this.people) {
       if (h.ride) { stay.push(h); continue; }
       const seat = h.place?.seat, k = plan.square(h.p.x, h.p.z, 1.3), n = seat && list.find((x) => x.seat === seat);
-      if ((!n?.fixed && (k < 0 || Math.abs(plan.cells[k]!.y - h.p.y) > 0.7)) || (seat && !n)) { this.free(h); continue; }
+      if ((!n?.fixed && (k < 0 || Math.abs(plan.cells[k]!.y - h.p.y) > 0.7)) || (seat && !n)) { if (this.watched(h)) { h.go = true; stay.push(h); } else this.free(h); continue; }
       if (h.goal) { h.goal.by = null; const g = h.goal.seat; h.goal = list.find((x) => x.seat === g && !x.by) ?? null; if (h.goal) h.goal.by = h; else if (h.path) { h.then = "wait"; h.thenYaw = null; } }
       if (n) { h.place = n; n.by = h; } stay.push(h);
     }
-    old.clear(); this.people = stay; this.fill(!first); this.changed();
+    old.clear(); this.people = stay; this.fill(!landed && was !== undefined); this.changed();
   }
+  /** On the screen now: whoever is there neither vanishes nor changes. */
+  private watched(h: Human) { return this.root.visible && !!h.body && h.view; }
   /** Brings the number of people to what was asked. `later`: the visitor is walking about, so nobody comes up in sight. */
   private fill(later: boolean) {
     this.admit(); const plan = this.plan; if (!plan || (!this.open.length && !this.places.length)) return; const A = AMOUNTS[this.amount], area = plan.cells.reduce((n, c) => n + (c.in ? 1 : 0), 0) * plan.size ** 2, base = Math.min(A.top, Math.max(Math.min(A.least, Math.ceil(area / 6)), Math.round(area / A.area))), far = new Map(this.rooms.map((r) => [r, Math.min(...r.map((x) => x.p.distanceTo(this.spot)))])); this.rooms.sort((a, b) => far.get(a)! - far.get(b)!);
     let left = A.top * 0.7; const quota = this.rooms.map((r, i) => { const n = Math.min(Math.round(r.length * A.full), Math.max(0, Math.round(left * (i ? 0.6 : 0.85)))); left -= n; return n; }), /* the rooms close to the visitor come first */ gather = quota.reduce((n, q) => n + q, 0),
-      want = Math.min(A.top, base + gather) + this.people.filter((h) => h.ride).length;
+      want = Math.min(A.top, base + gather) + this.people.filter((h) => h.ride || h.go).length;
     if (!later) for (const e of new Set([...this.off, ...this.in])) for (let u = rand(1, 5); u < e.last; u += rand(1.6, 5) * Math.max(1, A.area / 40)) this.mount(e, u);
     // Too few where the visitor goes: those who sit far away and out of sight make room for them.
-    if (later) { let lack = this.rooms.reduce((n, r, i) => n + (far.get(r)! < 14 ? Math.max(0, quota[i]! - r.filter((x) => x.by).length) : 0), 0) - Math.max(0, want - this.people.length); for (const h of [...this.people].sort((a, b) => b.d - a.d)) { if (lack <= 0 || h.d < 16) break; if (!h.place || h.ride || h.seen > 0 || (h.place.room.length >= GATHER && far.get(h.place.room)! < 14)) continue; this.free(h); this.people.splice(this.people.indexOf(h), 1); lack--; } }
-    while (this.people.length > want) this.free(this.people.splice(this.people.findIndex((h) => !h.body || this.people.every((x) => x.body)), 1)[0]!);
-    const seen = (p: THREE.Vector3) => later && p.distanceTo(this.eye) < 25 && this.ground.sees(this.eye, p.clone().setY(p.y + 1.2)), seats = this.places.filter((x) => !x.by && x.kind !== "basin").sort(() => Math.random() - 0.5), desks = seats.filter((x) => x.kind === "desk"), others = seats.filter((x) => x.kind === "seat");
+    if (later) { let lack = this.rooms.reduce((n, r, i) => n + (far.get(r)! < 14 ? Math.max(0, quota[i]! - r.filter((x) => x.by).length) : 0), 0) - Math.max(0, want - this.people.length); for (const h of [...this.people].sort((a, b) => b.d - a.d)) { if (lack <= 0 || h.d < 16) break; if (!h.place || h.ride || h.go || this.watched(h) || (h.place.room.length >= GATHER && far.get(h.place.room)! < 14)) continue; this.free(h); this.people.splice(this.people.indexOf(h), 1); lack--; } }
+    for (let extra = this.people.length - want; extra > 0; extra--) { const l = this.people.filter((h) => !h.go), i = l.findIndex((h) => !this.watched(h)), h = l[Math.max(0, i)]; if (!h) break; if (later && i < 0) h.go = true; else { this.free(h); this.people.splice(this.people.indexOf(h), 1); } }
+    const seen = (p: THREE.Vector3) => later && [1.55, 0.9, 1.2].some((y) => this.ground.sees(this.eye, U.copy(p).setY(p.y + y))), seats = this.places.filter((x) => !x.by && x.kind !== "basin").sort(() => Math.random() - 0.5), desks = seats.filter((x) => x.kind === "desk"), others = seats.filter((x) => x.kind === "seat");
     let sat = this.people.filter((h) => h.place).length; const chairs = Math.min(want * 0.85, gather + Math.min(base * 0.65, Math.max(0, seats.length + sat - gather) * 0.7)); // some always walk about
     // First the rooms with many chairs, each up to its share.
     const first = this.rooms.flatMap((r, i) => r.filter((x) => !x.by).sort(() => Math.random() - 0.5).slice(0, Math.max(0, quota[i]! - r.filter((x) => x.by).length))).reverse(); // taken from the end: the closest room is the first
@@ -189,7 +194,7 @@ export class Crowd {
     }
   }
   private human(): Human {
-    return { who: this.pickLook(), tall: rand(0.96, 1.035), p: new THREE.Vector3(), yaw: Math.random() * 6.28, clip: "wait", v: 0, pace: rand(1, 1.3), left: rand(4, 12), path: null, at: 0, aside: 0, place: null, seated: false, goal: null, then: "wait", thenYaw: null, mate: null, say: 0, slide: null, belt: null, ride: null, body: null, seen: 0, looked: Math.random() * 0.3, d: 0, wait: 0, held: 0, glance: 0 };
+    return { who: this.pickLook(), tall: rand(0.96, 1.035), p: new THREE.Vector3(), yaw: Math.random() * 6.28, clip: "wait", v: 0, pace: rand(1, 1.3), left: rand(4, 12), path: null, at: 0, aside: 0, place: null, seated: false, goal: null, then: "wait", thenYaw: null, mate: null, say: 0, slide: null, belt: null, ride: null, body: null, view: false, miss: 9, ghost: false, seen: 0, looked: Math.random() * 0.3, d: 0, wait: 0, held: 0, glance: 0 };
   }
 
   // ---- what they do --------------------------------------------------------------------------------------------
@@ -221,7 +226,7 @@ export class Crowd {
   }
   /** People come from the other floors, and those who went there are let go once out of sight. */
   private flow(dt: number) {
-    this.people = this.people.filter((h) => { if (h.ride?.step !== "stay" || h.seen > 0 || h.d < 5) return true; this.free(h); return false; });
+    this.people = this.people.filter((h) => { if (h.go ? this.watched(h) : h.ride?.step !== "stay" || this.watched(h) || h.d < 5) return true; this.free(h); return false; });
     if ((this.next -= dt) > 0 || !this.in.length) return; const A = AMOUNTS[this.amount]; this.next = rand(3, 8) * Math.max(0.6, A.area / 40);
     const e = any(this.in), u = e.way > 0 ? e.first : e.last, p = e.at(u); p.y += 1.2; if (this.people.filter((h) => h.ride?.e === e).length > 5 || this.people.some((h) => h.ride?.e === e && Math.abs(h.ride.u - u) < 2) || (p.distanceTo(this.eye) < 32 && this.ground.sees(this.eye, p))) return; this.mount(e, u);
   }
@@ -279,6 +284,7 @@ export class Crowd {
   private readonly eye = new THREE.Vector3(); /** what a mirror in sight shows */ glass: THREE.Frustum | null = null;
   /** Moves everybody on. True when something of it is on the screen. `feet`: where the visitor stands. `hide`: nobody is shown now. */
   tick(dt: number, camera: THREE.Camera, feet: THREE.Vector3, hide: boolean, level: number): boolean {
+    if (this.last.x < 1e8 && this.last.distanceTo(feet) > 3) { this.leapt = performance.now(); this.asked = Math.min(this.asked, this.leapt - 3900); } this.last.copy(feet);
     this.eye.copy(camera.position); this.root.visible = !hide; if (this.amount === "none") return false;
     if (!hide && (!this.busy || Math.abs(feet.y - this.centre.y) > 1.4) && this.looks.size && (Math.abs(feet.y - (this.plan?.level ?? 1e9)) > 1.4 && Math.abs(feet.y - level) < 0.5 || this.astray(dt, feet) || Math.hypot(feet.x - this.centre.x, feet.z - this.centre.z) > RADIUS * 0.45 && Math.abs(feet.y - (this.plan?.level ?? feet.y)) < 0.7) && performance.now() - this.asked > 4000) { this.asked = performance.now(); void this.settle(feet); }
     if (!this.plan) return false;
@@ -288,7 +294,9 @@ export class Crowd {
     return !hide && this.show(dt, camera);
   }
   /** where the visitor was the last time */ private readonly spot = new THREE.Vector3(1e9, 0, 0);
-  private lost = 0;
+  private lost = 0; /** carried to another place at once (map, storeys): there people may already be standing in sight */ private leapt = -1e9; private readonly last = new THREE.Vector3(1e9, 0, 0);
+  /** The visitor is on the way through the air to a place: its people are brought before the arrival. */
+  expect(at: THREE.Vector3) { if (this.amount === "none" || !this.looks.size) return; this.asked = performance.now(); void this.settle(at, true); }
   /** The visitor stands in a part of this floor that was not reached when it was worked out, such as a room behind a door that does not open. */
   private astray(dt: number, feet: THREE.Vector3) { const p = this.plan; if (!p || Math.abs(feet.y - p.level) > 0.7 || p.square(feet.x, feet.z, 1.5) >= 0) { this.lost = 0; return false; } this.lost += dt; return this.lost > 1.2 && Math.hypot(feet.x - this.centre.x, feet.z - this.centre.z) > 1.5; }
   private live(h: Human, dt: number, feet: THREE.Vector3, hide: boolean) {
@@ -309,7 +317,7 @@ export class Crowd {
       const to = face(h.mate.p.clone().sub(h.p)); h.yaw += wrap(to - h.yaw) * damp(3, dt);
       if (h.say <= 0 && h.clip === "talk") { const o = h.mate; h.clip = "listen"; o.clip = "talk"; h.say = o.say = rand(3, 9); }
     }
-    if (h.left <= 0) { if (h.mate && !h.place) { const o = h.mate; this.part(h); o.left = rand(0.5, 5); } this.decide(h); }
+    if (h.go) return; if (h.left <= 0) { if (h.mate && !h.place) { const o = h.mate; this.part(h); o.left = rand(0.5, 5); } this.decide(h); }
   }
   /** Along the way: keeps to the right, goes round people, waits for the visitor, opens the doors. */
   private stroll(h: Human, dt: number, feet: THREE.Vector3, hide: boolean) {
@@ -339,20 +347,33 @@ export class Crowd {
     else if (h.belt) { h.ride = { e: h.belt, u: 0, step: "on", to: this.mouth(h.belt, 1, 1.7) }; h.belt = null; h.clip = "idle"; }
     else if (h.mate) this.chat(h, h.mate); else { h.clip = h.then; h.left = rand(6, 22); }
   }
-  /** Lends the bodies to the closest people in sight. */
+  /** Lends the bodies. Nobody comes up or vanishes before the eyes of the visitor: whoever is on the screen keeps the body until out of
+   *  view, and one who came into view with no body left waits for the next time. */
   private show(dt: number, camera: THREE.Camera): boolean {
     this.frustum.setFromProjectionMatrix(this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse.copy(camera.matrixWorld).invert()));
-    const near: Human[] = [], a = new THREE.Vector3(); let looks = this.phone ? 5 : 8;
-    const all = [...this.people, ...this.patients], first = all.length ? (this.turn = (this.turn + 7) % all.length) : 0; // everybody gets a turn at being looked for
-    for (let i = 0; i < all.length; i++) {
-      const h = all[(first + i) % all.length]!;
-      const far = h.seated ? 19 : 32; if (h.d > far) { h.seen = 0; continue; }
-      h.looked -= dt; if (h.looked <= 0 && looks > 0) { looks--; h.looked = h.d < 8 ? 0.12 : 0.25; a.copy(h.p); if (h.bed) a.addScaledVector(h.bed.bed.to, rand(0.2, 1.6)); a.y += h.bed ? 0.25 : h.seated ? rand(0.7, 1.2) : rand(0.9, 1.65); a.x += rand(-0.35, 0.35); a.z += rand(-0.35, 0.35); if (h.d < 2 || this.ground.sees(this.eye, a)) h.seen = 1.2; }
-      h.seen -= dt; if (h.seen > 0) near.push(h);
+    const all = [...this.people, ...this.patients], a = new THREE.Vector3(), due: Human[] = [];
+    for (const h of all) {
+      a.copy(h.p); if (h.bed) a.addScaledVector(h.bed.bed.to, 0.9); else a.y += 0.9; this.ball.set(a, 1.1);
+      const was = h.view || h.miss < MISSES, on = this.frustum.intersectsSphere(this.ball) || !!this.glass?.intersectsSphere(this.ball); h.looked -= dt;
+      if (!on) { h.view = h.ghost = false; h.miss = Math.min(h.miss, MISSES); h.looked = -1; continue; }
+      h.view = was || h.d < 2; if (h.d < 2) h.miss = 0; else if (h.looked <= 0) due.push(h);
     }
-    const most = AMOUNTS[this.amount].bodies[this.phone ? 1 : 0]; const aside = new Map(near.map((h) => [h, h.d + (h.d < 3 || this.frustum.intersectsSphere(this.ball.set(a.copy(h.p).setY(h.p.y + 0.9), 1.8)) || this.glass?.intersectsSphere(this.ball) ? 0 : 60)])); near.sort((x, y) => aside.get(x)! - aside.get(y)!); /* those behind the visitor come last */ const chosen = new Set(near.slice(0, most));
-    for (const h of this.patients) h.bed!.sheet.visible = h.seen > 0;
-    for (const h of [...this.people, ...this.patients]) if (h.body && !chosen.has(h)) { h.body.busy = null; h.body.root.visible = false; h.body = null; }
+    // Is there a wall in between? The longest unanswered first; several misses in a row, at different heights, say yes, a single hit says no.
+    due.sort((x, y) => x.looked - y.looked);
+    for (const h of due.slice(0, this.phone ? 8 : 14)) {
+      h.looked = h.miss ? 0.1 : 0.45; a.copy(h.p); if (h.bed) a.addScaledVector(h.bed.bed.to, rand(0.2, 1.6)); a.y += h.bed ? 0.25 : h.seated ? rand(0.6, 1.2) : rand(0.5, 1.65); a.x += rand(-0.35, 0.35); a.z += rand(-0.35, 0.35);
+      if (this.ground.sees(this.eye, a)) { h.miss = 0; h.view = true; } else if (++h.miss >= MISSES) h.view = false;
+    }
+    const most = AMOUNTS[this.amount].bodies[this.phone ? 1 : 0], rank = new Map<Human, number>();
+    for (const h of all) {
+      const near = this.frustum.intersectsSphere(this.ball.set(a.copy(h.p).setY(h.p.y + 0.9), 1.1)) || !!this.glass?.intersectsSphere(this.ball);
+      if (!h.view) h.ghost = false; if (h.ghost && !h.body) continue; if (!near && h.d > 25) continue;
+      rank.set(h, h.view ? h.d - (h.body ? 1e4 : 0) : near ? 100 + h.d - (h.body ? 3 : 0) : 200 + h.d - (h.body ? 3 : 0));
+    }
+    const chosen = new Set([...rank.keys()].sort((x, y) => rank.get(x)! - rank.get(y)!).slice(0, most));
+    for (const h of all) { if (h.view && !h.body && !chosen.has(h)) h.ghost = true; h.seen = h.view && chosen.has(h) ? 1 : 0; }
+    for (const h of this.patients) h.bed!.sheet.visible = chosen.has(h);
+    for (const h of all) if (h.body && !chosen.has(h)) { h.body.busy = null; h.body.root.visible = false; h.body = null; }
     let shown = false;
     for (const h of chosen) {
       const b = (h.body ??= this.lend(h)); if (!b) continue;

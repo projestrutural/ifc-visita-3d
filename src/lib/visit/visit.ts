@@ -491,6 +491,7 @@ export class Visit {
   // Moving across the plan: rises until the storey is seen from above without its roof, crosses to the new place and comes down.
   private hop: { t: number; dur: number; rise: number; go: number; from: number; turn: number; a: THREE.Vector3; b: THREE.Vector3; h: number; yaw: number; now: THREE.Vector3; signs: THREE.Group } | null = null;
   private startHop(b: THREE.Vector3, d: number) {
+    this.crowd?.expect(b);
     const a = this.feet.clone(), signs = new THREE.Group(), flat = (c: string, o: number) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthTest: false, side: THREE.DoubleSide, toneMapped: false });
     const line = new THREE.Mesh(new THREE.PlaneGeometry(0.28, d).rotateX(-Math.PI / 2), flat("#e8590c", 0.95)); line.position.copy(a).add(b).multiplyScalar(0.5); line.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
     const from = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.55, 32).rotateX(-Math.PI / 2), flat("#e8590c", 1)); from.position.copy(a);
