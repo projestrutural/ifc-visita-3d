@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Visit, VisitUi } from "./lib/visit/visit";
+import { colourOf } from "./lib/visit/guests";
 import { fromPlan, toPlan, type FloorPlan } from "./lib/visit/floorplan";
 
 const HEAD = 7, MAN = "#f28c18";
@@ -41,7 +42,7 @@ export default function Minimap({ visit, ui }: { visit: Visit; ui: VisitUi }) {
     const draw = () => {
       id = requestAnimationFrame(draw);
       const f = frame(); if (!f) return;
-      const { c, W, H, v } = f, me = visit.where(), [mu, mv] = toPlan(plan, me.x, me.z), key = `${mu.toFixed(2)}|${mv.toFixed(2)}|${me.yaw.toFixed(2)}|${visit.ui.sun.north}|${W}|${H}`;
+      const { c, W, H, v } = f, me = visit.where(), pals = visit.guestsAt(), [mu, mv] = toPlan(plan, me.x, me.z), key = `${mu.toFixed(2)}|${mv.toFixed(2)}|${me.yaw.toFixed(2)}|${visit.ui.sun.north}|${W}|${H}|${pals.map((q) => `${q.uid}${q.p.x.toFixed(1)},${q.p.z.toFixed(1)}`)}`;
       if (!dirty.current && key === last) return;
       dirty.current = false; last = key;
       if (v.follow && !drag.current) { v.cu = big && v.zoom <= f.fit * 1.02 ? plan.x0 + plan.width / 2 : mu; v.cv = big && v.zoom <= f.fit * 1.02 ? plan.z0 + plan.depth / 2 : mv; }
@@ -52,6 +53,9 @@ export default function Minimap({ visit, ui }: { visit: Visit; ui: VisitUi }) {
       if (way) {
         const a = toScreen(f, ...toPlan(plan, way.from.x, way.from.z)), b = toScreen(f, ...toPlan(plan, way.to.x, way.to.z)); g.strokeStyle = MAN; g.lineWidth = 3; g.setLineDash([7, 6]); g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.setLineDash([]);
         g.fillStyle = "#fff"; for (const q of [a, b]) { g.beginPath(); g.arc(q[0], q[1], 5, 0, HEAD); g.fill(); g.stroke(); }
+      }
+      for (const q of pals) { // the other people of the link, by name
+        const [x, y] = toScreen(f, ...toPlan(plan, q.p.x, q.p.z)); person(g, x, y, 0.85, colourOf(q.uid)); g.font = "600 11px system-ui"; g.textAlign = "center"; g.lineWidth = 3.5; g.strokeStyle = "#fff"; g.fillStyle = "#14181f"; g.strokeText(q.nome, x, y + 13); g.fillText(q.nome, x, y + 13);
       }
       const [px, py] = toScreen(f, mu, mv), [du, dw] = toPlan(plan, -Math.sin(me.yaw), -Math.cos(me.yaw)), a = Math.atan2(dw, du), held = drag.current;
       const cone = g.createRadialGradient(px, py, 2, px, py, 40); cone.addColorStop(0, "rgba(242,140,24,.6)"); cone.addColorStop(1, "rgba(242,140,24,0)");

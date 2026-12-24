@@ -407,6 +407,8 @@ export class Crowd {
   private taken_: Seat | null = null; private readonly visitor = { seated: false, mate: null, slide: null, path: null } as unknown as Human;
   /** The visitor takes a seat, or leaves it with null. False when somebody is in it. */
   claim(s: Seat | null): boolean { const at = (q: Seat | null) => this.places.find((x) => x.seat === q); if (s) { const x = at(s); if (x?.by && x.by !== this.visitor) return false; } const o = at(this.taken_); if (o?.by === this.visitor) o.by = null; this.taken_ = s; const x = at(s); if (x) x.by = this.visitor; return true; }
+  /** Somebody from another screen sat there: here that chair is empty. */
+  yield(p: { x: number; y: number; z: number }) { for (const h of this.people) if (h.place && Math.abs(h.p.y - p.y) < 0.6 && Math.hypot(h.p.x - p.x, h.p.z - p.z) < 0.45) { this.free(h); this.people.splice(this.people.indexOf(h), 1); return; } }
   /** Those already in their chairs. */
   sitting() { return this.people.filter((h) => h.place && h.seated && !h.slide); }
   /** Bodies near enough for their shadow in the sun to be seen. */

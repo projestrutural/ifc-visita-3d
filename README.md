@@ -39,7 +39,7 @@ O botão **Tour virtual** do [IFC Merger · Fragments](https://github.com/projes
 O formato está em `src/lib/visit/tour-link.ts`, igual a `src/lib/tour-link.ts` do IFC Merger: mude os dois juntos. Sem `?tour`, a página abre arquivos IFC sozinha.
 
 ### Dentro do IFC Merger (servidor da empresa)
-Quando o IFC Merger é aberto pelo servidor da empresa (pasta `servidor/` dele), o Tour virtual abre dentro da própria tela, com `&dentro=1`. As duas páginas conversam por `postMessage` (tipos `FromVisit` e `ToVisit` em `tour-link.ts`): a visita avisa o que está mostrando (`VisitState`) e mostra o que o apresentador vê. O link de vista, o código de acesso e os participantes ficam no IFC Merger. Aberta sozinha, a visita não muda.
+Quando o IFC Merger é aberto pelo servidor da empresa (pasta `servidor/` dele), o Tour virtual abre dentro da própria tela, com `&dentro=1`. As duas páginas conversam por `postMessage` (tipos `FromVisit` e `ToVisit` em `tour-link.ts`): a visita avisa o que está mostrando (`VisitState`) e mostra o que o apresentador vê. O link de vista, o código de acesso e os participantes ficam no IFC Merger. Aberta sozinha, a visita não muda. Pelo mesmo caminho, quem abriu o mesmo link se vê e conversa (`src/lib/visit/guests.ts`, `src/MeetPanel.tsx`, `src/pagina/useMeet.ts`); a conexão fica no IFC Merger.
 
 ## Vizinhança
 

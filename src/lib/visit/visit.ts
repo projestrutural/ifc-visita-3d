@@ -13,8 +13,10 @@ import { skinOf, weave, type Slot } from "./textures";
 import { City, saveCityKey, type CityMode, type CityPlace } from "./city";
 import { buildWorld, masses, terrain, type Block, type Door, type Mass, type VisitSource, type World, type Seat } from "./world";
 import { Avatar, fromSite, type PeopleFile } from "./avatar";
-import { personOf } from "./people";
+import { PEOPLE, personOf } from "./people";
 import { Crowd, type Amount } from "./crowd";
+import { Guests } from "./guests";
+import type { Guest, GuestPose } from "./tour-link";
 import { EYE, Ground, type Plan } from "./ground";
 import { assignWays } from "./escalators";
 import { Mirror, teachSpot } from "./mirror";
@@ -735,6 +737,28 @@ export class Visit {
   /** Facts for the trial page: how much was built and how it is being drawn. */
   get info() { const w = this.world; return w && { triangles: w.triangles, original: w.original, cut: w.cut, roofs: w.roofs, lifts: this.lifts.map((l) => l.stops.map((s) => plain(s.name)).join(" ↔ ")), rivals: this.rivals, levels: w.storeys.map((s) => `${s.name} ${(s.y - w.groundY).toFixed(2).replace(".", ",")}`).join("; "), doors: w.doors.filter((d) => !d.flap).length, moving: w.doors.filter((d) => d.leaves.length && !d.flap).length, flaps: w.doors.filter((d) => d.flap && !d.gate).length, gates: w.doors.filter((d) => d.gate).length, closets: w.doors.filter((d) => d.closet && !d.flap).length, doorKinds: w.doorKinds, fixedNames: w.fixedNames, entry: this.entry?.note ?? "nenhuma porta externa reconhecida", byKind: w.byKind, dropped: w.dropped, storeys: w.storeys.length, quality: this.level }; }
 
+  // ---- other people of the same link ----------------------------------------------------------------------------
+  private pals: Guests | null = null; private poseSent = "?"; private poseAt = 0;
+  /** Called when this visitor moved, at most 10 times a second. */ onPose: ((p: GuestPose | null) => void) | null = null;
+  guests(list: Guest[]) { if (!list.length && !this.pals) return; (this.pals ??= new Guests({ scene: this.scene, host: this.o.host, origin: this.o.origin, file: this.o.people, changed: () => { this.dirty = Math.max(this.dirty, 2); }, sees: (a, b) => this.ui.xray || !this.ground || this.ground.sees(a, b) })).set(list); }
+  guestPose(uid: string, p: GuestPose | null) { this.pals?.pose(uid, p); }
+  guestSays(uid: string, text: string) { this.pals?.say(uid, text); }
+  guestsAt() { return this.pals?.where() ?? []; }
+  /** Appears as somebody else than those already here, when the visitor never chose a person. */
+  unlike(taken: string[]) { try { if (localStorage.getItem("ifm-who")) return; } catch { /* private mode */ } if (!taken.includes(this.ui.who)) return; const l = PEOPLE.filter((p) => !p.job && !taken.includes(p.id)), p = l[Math.floor(Math.random() * l.length)]; if (!p) return; this.set({ who: p.id }); void this.avatar?.wear(p.id); this.crowd?.as(p.id); this.dirty = 3; }
+  /** Goes to where somebody is. */
+  meet(uid: string): boolean {
+    const g = this.guestsAt().find((x) => x.uid === uid); if (!g || !this.ground || this.ride || this.hop || this.ui.mode === "follow") return false; if (this.sit) this.unseat(); if (this.orbit) this.grounded();
+    let p: THREE.Vector3 | null = null; for (const a of [0, 0.7, -0.7, 1.5, -1.5, Math.PI]) { const x = g.p.x - Math.sin(g.yaw + a) * 1.5, z = g.p.z - Math.cos(g.yaw + a) * 1.5, h = this.ground.height(x, g.p.y + 0.25, z, 0.9); if (h !== null && this.ground.free(x, h, z)) { p = new THREE.Vector3(x, h, z); break; } } p ??= this.landing(g.p.x, g.p.z, g.p.y, 2.5); if (!p) return false;
+    this.stopTour(); this.flight = null; this.move = null; this.lane = null; if (this.ui.mode !== "walk") this.set({ mode: "walk" }); this.stand(p, Math.atan2(p.x - g.p.x, p.z - g.p.z)); this.dirty = 3; return true;
+  }
+  private myPose(): GuestPose | null {
+    if (this.remote || this.airborne || this.ui.phase !== "ready") return null; const h = this.head, o = this.o.origin, r = (n: number) => Math.round(n * 100) / 100, s = this.sit && (this.sit.step === "in" || this.sit.step === "on") ? this.sit : null;
+    return s ? [r(s.on.x - o.x), r(o.z - s.on.z), r(s.on.y - o.y), r(s.yaw), r(s.s.height)] : [r(h.x - o.x), r(o.z - h.z), r(h.y - EYE + this.low - o.y), r(wrap(this.yaw))];
+  }
+  private tellPose(now: number) { if (!this.onPose || now - this.poseAt < 100) return; const p = this.myPose(), k = JSON.stringify(p); if (k === this.poseSent) return; this.poseSent = k; this.poseAt = now; this.onPose(p); }
+  /** Says again where this visitor is (somebody has just come). */ poseAgain() { this.poseSent = "?"; }
+
   // ---- shared scene --------------------------------------------------------------------------------------------
   state(): VisitState {
     const c = this.airborne ? this.camera.position : this.head, o = this.o.origin, r = (n: number, k = 1000) => Math.round(n * k) / k;
@@ -856,7 +880,7 @@ export class Visit {
   }
   private takeSeat(s: Seat): boolean {
     if (this.sit) { const same = this.sit.s === s; this.getUp(); if (!same && this.sit) this.sit.next = null; if (same) return true; this.unseat(); }
-    if (this.crowd && !this.crowd.claim(s)) return false; const f = (s.front?.clone() ?? this.feet.clone().sub(s.p)).setY(0); if (f.lengthSq() < 1e-6) f.set(0, 0, 1); f.normalize();
+    if (this.pals?.sitting().some((q) => q.p.distanceTo(s.p) < 0.45) || (this.crowd && !this.crowd.claim(s))) return false; const f = (s.front?.clone() ?? this.feet.clone().sub(s.p)).setY(0); if (f.lengthSq() < 1e-6) f.set(0, 0, 1); f.normalize();
     // Stands up where there is room: in front, or beside or behind the chair when a table is there.
     const g = this.ground!, spots = [[0.6, 0], [0, 0.65], [0, -0.65], [0.35, 0.6], [0.35, -0.6], [-0.7, 0], [0.8, 0]].map(([u, w]) => { const q = s.p.clone().addScaledVector(f, u); q.x += -f.z * w; q.z += f.x * w; const h = g.height(q.x, s.p.y + 0.1, q.z, 0.5); if (h !== null) q.y = h; return { q, ok: h !== null && g.free(q.x, q.y, q.z) }; });
     const at = (spots.find((x) => x.ok) ?? spots[0]).q, d = at.distanceTo(this.feet);
@@ -928,7 +952,8 @@ export class Visit {
       const seen = this.crowd.tick(dt, this.camera, this.feet, this.ui.xray || this.xk > 0.35 || this.airborne || !!this.ride, this.ui.storeys[this.ui.storey]?.y ?? this.feet.y);
       if (seen && !this.dirty && now - this.crowdAt > 30) this.dirty = 1; if (this.dirty) this.crowdAt = now;
     }
-    if (this.screens) { const c = this.crowd, news = this.screens.tick(dt, this.camera, this.view, this.o.renderer.toneMappingExposure, this.xk > 0 || this.ui.xray || (!!this.ride && this.ride.step === "go"), this.airborne, () => [...(c?.root.visible ? c.sitting() : []), ...(this.sit?.step === "on" ? [{ p: this.feet }] : [])], () => (c ? c.taken() : [])); if (news && !this.dirty && now - this.crowdAt > 30) { this.dirty = 1; this.crowdAt = now; } }
+    if (this.pals) { if (this.crowd) for (const q of this.pals.sitting()) this.crowd.yield(q.p); if (this.pals.tick(dt, this.camera, this.head, this.w, this.h, !!this.hop) && !this.dirty && now - this.crowdAt > 30) { this.dirty = 1; this.crowdAt = now; } }
+    if (this.screens) { const c = this.crowd, news = this.screens.tick(dt, this.camera, this.view, this.o.renderer.toneMappingExposure, this.xk > 0 || this.ui.xray || (!!this.ride && this.ride.step === "go"), this.airborne, () => [...(c?.root.visible ? c.sitting() : []), ...(this.sit?.step === "on" ? [{ p: this.feet }] : []), ...(this.pals?.sitting() ?? [])], () => (c ? c.taken() : [])); if (news && !this.dirty && now - this.crowdAt > 30) { this.dirty = 1; this.crowdAt = now; } }
     if (this.city) { this.city.show(!this.hop); this.city.tick(this.dirty > 0); }
     this.doors(dt);
     const xt = this.ui.xray ? 1 : 0;
@@ -939,7 +964,7 @@ export class Visit {
     if (!this.dirty && now - this.idle > 60) { this.idle = now; this.ground.warm(this.camera.position, 22); }
     if (this.dirty) this.idle = now + 200;
     if (this.envDue && now >= this.envDue) { this.envDue = 0; this.bakeEnv(); this.dirty = 3; }
-    this.share(now); this.notes.tick(this.dirty > 0);
+    this.share(now); this.tellPose(now); this.notes.tick(this.dirty > 0);
     if (this.dirty <= 0) return;
     this.dirty--;
     if (this.mirror) { this.mirror.shine(this.sunDir, this.sun); }
@@ -1259,9 +1284,9 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
       for (const l of x.leaves) l.group.visible = this.xk === 0 && (far < 45 || this.airborne) && !(l.whole && x.open > 0.5);
       const roll = !!x.leaves[0]?.roll;
       x.auto = !remote && !x.lift && r < (roll ? 3.2 : 1.9) && (x.auto || (!this.hands && (!x.closet || (r < 1.1 && this.doorAhead() === x)))); // once open by itself, stays so until the visitor leaves
-      const guest = this.crowd && !this.ui.xray && !x.lift ? x.guest : undefined, want = (remote?.has(i) || (!remote && (x.hold || x.auto)) || guest) ? 1 : 0;
+      const pal = !x.lift && !x.closet && this.pals ? this.pals.at(x.center, x.base, (roll ? 2.4 : 1.4) + x.width * 0.2) : null, guest = this.crowd && !this.ui.xray && !x.lift ? x.guest : undefined, want = (remote?.has(i) || (!remote && (x.hold || x.auto)) || guest || pal) ? 1 : 0;
       if (want === x.open) return;
-      if (x.open === 0) x.side = this.side(x, guest && !x.hold && !x.auto ? guest : undefined);
+      if (x.open === 0) x.side = this.side(x, !x.hold && !x.auto ? guest ?? pal ?? undefined : undefined);
       if (this.crowd && !this.ui.xray && !x.lift && (want ? x.open === 0 && guest && !x.hold && !x.auto : true) && this.crowd.inWay(x, want ? guest : undefined)) { x.stuck = (x.stuck ?? 0) + dt; if (x.stuck < (want ? 2 : 20)) return; } else x.stuck = 0; // the leaf does not go through people
       if (want && !x.lift) this.stepBack(x, dt);
       x.open = want ? Math.min(1, x.open + dt * (roll ? 0.62 : 1.9)) : Math.max(0, x.open - dt * (roll ? 0.5 : 1.6)); moved = true;
@@ -1276,9 +1301,9 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   private people3d: PeopleShadows | null = null; private litAt = 0;
   /** People throw their own shadow in the sun, whatever they are doing. */
   private cast() {
-    const up = this.sun.intensity > 0.05 && this.sunDir.y > 0.02 && this.xk < 0.5, l = up ? (this.crowd?.casters() ?? []) : [], a = this.avatar, mine = up && !!a?.root.visible; if (mine) { a.root.updateMatrixWorld(true); a.root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) l.push(o); }); }
+    const up = this.sun.intensity > 0.05 && this.sunDir.y > 0.02 && this.xk < 0.5, l = up ? [...(this.crowd?.casters() ?? []), ...(this.pals?.casters() ?? [])] : [], a = this.avatar, mine = up && !!a?.root.visible; if (mine) { a.root.updateMatrixWorld(true); a.root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) l.push(o); }); }
     if (!l.length && !this.people3d) return; (this.people3d ??= new PeopleShadows(this.o.renderer, this.scene, this.sun)).draw(l, up);
-    const now = performance.now(); if (now - this.litAt < 250) return; this.litAt = now; this.crowd?.contact(up && !this.indoor ? 0.45 : 1);
+    const now = performance.now(); if (now - this.litAt < 250) return; this.litAt = now; this.crowd?.contact(up && !this.indoor ? 0.45 : 1); this.pals?.contact(up && !this.indoor ? 0.45 : 1);
     if (a) a.contact(mine && !this.ground!.cast(new THREE.Vector3().copy(this.feet).setY(this.feet.y + 1.1), this.sunDir, 150) ? 0.4 : 1);
   }
   /** Sun shadows follow the visitor; indoors the picture brightens, as an eye would adapt. */
@@ -1303,7 +1328,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   }
 
   dispose() {
-    this.lookOff(); this.dead = true; this.notes.dispose(); this.city?.dispose(); this.cabin?.dispose(); this.mirror?.dispose(); this.screens?.dispose(); this.people3d?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
+    this.lookOff(); this.dead = true; this.notes.dispose(); this.city?.dispose(); this.cabin?.dispose(); this.mirror?.dispose(); this.screens?.dispose(); this.people3d?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); this.pals?.dispose(); for (const f of this.offs) f();
     const r = this.o.renderer, s = this.saved;
     this.ao?.dispose(); this.composer?.dispose(); this.env?.dispose(); this.pmrem.dispose();
     this.scene.traverse((x) => (x as THREE.Mesh).geometry?.dispose());

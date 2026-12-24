@@ -9,9 +9,11 @@ import { isBed } from "@app/lib/visit/beds";
 import { screenKind } from "@app/lib/visit/screens";
 import { disciplineOf, visitShows, type Layer } from "@app/lib/visit/finishes";
 import { adrift, matched, overlap, shift, standing, type Standing } from "@app/lib/visit/align";
-import { getTour, TOUR_VERSION, type FromVisit, type Tour, type TourModel, type ToVisit } from "@app/lib/visit/tour-link";
+import { getTour, TOUR_VERSION, type Tour, type TourModel, type ToVisit } from "@app/lib/visit/tour-link";
 import { placeOf } from "@app/lib/visit/solar";
 import { useNotes } from "@app/useNotes";
+import { INSIDE, tell, TOUR } from "./frame";
+import { useMeet } from "./useMeet";
 import workerUrl from "./convert.worker?worker&url";
 import "@app/styles.css";
 import "./page.css";
@@ -26,12 +28,6 @@ const secs = (ms: number) => `${br(ms / 1000, 1)} s`;
 
 interface Item { id: string; name: string; size: number; status: string; pct?: number; convert?: number; meta?: ElementMeta[]; off?: Set<number>; bad?: boolean; hints?: IfcHints; layer?: Layer; stand?: Standing; note?: string; fix?: [number, number, number]; move?: [number, number, number]; /** no 3D elements in the file */ empty?: boolean; /** so far away that it cannot belong to the scene */ far?: boolean; /** switched off for the visit only */ skip?: boolean; /** position and filters set in IFC Merger */ from?: Pick<TourModel, "placement" | "filters" | "key" | "layer"> & { /** place in the package */ n: number; auto: boolean } }
 const ZERO = { dx: 0, dy: 0, dz: 0, angle: 0, cx: 0, cy: 0 };
-/** Opened by the "Tour virtual" button of IFC Merger. */
-const TOUR = new URLSearchParams(location.search).get("tour");
-/** Running in a frame of the merger, which has the company's server: links and live presentations pass through it. */
-const INSIDE = !!TOUR && window.parent !== window && new URLSearchParams(location.search).has("dentro");
-type Tell<T> = T extends unknown ? Omit<T, "ifcTour"> : never;
-const tell = (m: Tell<FromVisit>) => { if (INSIDE) window.parent.postMessage({ ifcTour: 1, ...m }, location.origin); };
 /** Is this model where the first one is? If not, says how far and, when the columns agree, how to move it. */
 function place(s: Standing, base: Item): Partial<Item> {
   const o = overlap(s, base.stand!), same = matched(s, base.stand!), off = o.share < 0.3 || o.high < 0.15, m = shift(s, base.stand!), far = m ? Math.hypot(m.by.x, m.by.z) : 0;
@@ -59,10 +55,11 @@ function App() {
       const m = e.data as ToVisit; if (e.source !== window.parent || e.origin !== location.origin || m?.ifcTour !== 1) return;
       const f = follow.current, v = live.current.visit;
       if (m.t === "estado") { f.s = m.s as VisitState; if (f.on) v?.follow(f.s); return; }
-      if (m.on === f.on) return; f.on = m.on; v?.follow(m.on ? f.s ?? v.state() : null);
+      if (m.t !== "seguir" || m.on === f.on) return; f.on = m.on; v?.follow(m.on ? f.s ?? v.state() : null);
     };
     window.addEventListener("message", hear); return () => window.removeEventListener("message", hear);
   }, []);
+  const meet = useMeet(visit, ui?.phase === "ready" && ui.mode !== "enter", ui?.who);
   const patch = (id: string, p: Partial<Item>) => setItems((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
   useEffect(() => { void (async () => {
@@ -235,7 +232,7 @@ function App() {
           {text && <textarea readOnly value={text} rows={8} onFocus={(e) => e.target.select()} aria-label="Resultado para copiar" />}
           {!items.length && <p className="t-small">Os arquivos são lidos só neste aparelho e não são enviados. Arquitetura, estrutura e instalações podem vir em arquivos separados.</p>}</>}
         </section>
-        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={INSIDE ? undefined : adding} notes={marks} /></div>}
+        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={INSIDE ? undefined : adding} notes={marks} meet={meet} /></div>}
       </main>
     </div>
   );
