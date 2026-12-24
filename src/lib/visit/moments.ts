@@ -8,7 +8,7 @@ export interface Posed { who: string; dye: number; bones: Float32Array }
 export interface Moment { id: number; /** chosen by hand: never replaced */ mine: boolean; score: number; p: THREE.Vector3; yaw: number; pitch: number; fov: number; sun: THREE.Vector3; people: Posed[]; /** small picture for the list */ thumb: string }
 export interface Scene { ground: Ground; eye: THREE.Vector3; yaw: number; pitch: number; sun: THREE.Vector3; people: readonly { p: THREE.Vector3; seated: boolean }[]; /** chairs */ seats: readonly { p: THREE.Vector3 }[]; posed: () => Posed[]; canvas: HTMLCanvasElement }
 
-export const MOST = 6;
+export const MOST = 12;
 /** Apart by this much (m), or turned this much with another room in front, two views are different pictures. */
 const APART = 9, FOV = 60;
 const V = new THREE.Vector3(), W = new THREE.Vector3();
