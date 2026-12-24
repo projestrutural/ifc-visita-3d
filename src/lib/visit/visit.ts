@@ -28,7 +28,7 @@ import { drawFloor, type FloorPlan } from "./floorplan";
 import { forget } from "./annexes";
 
 /** Everything another screen needs to show the same scene. `p` = eyes, metres in IFC axes from the shared origin. */
-export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pitch: number; hour: number; xray: boolean; floor: FloorFinish; wall: WallFinish; ceiling?: CeilingFinish; door?: DoorFinish; /** people in the building */ crowd?: Amount; /** doors standing open */ doors?: number[]; /** structure and services in vivid colours */ vivid?: boolean; palette?: PaletteName; concrete?: ConcreteFinish; steel?: SteelFinish; skin?: Partial<Record<Slot, string>>; /** cut height while moving across the plan */ top?: number; /** place, day and north, for true shadows */ sun?: SunPlace; /** seen from behind the visitor, and which person */ third?: boolean; who?: string; /** in a lift: which, height of the cabin floor, doors 0 to 1, stop it goes to */ ride?: [number, number, number, number] }
+export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pitch: number; hour: number; xray: boolean; floor: FloorFinish; wall: WallFinish; ceiling?: CeilingFinish; door?: DoorFinish; /** people in the building */ crowd?: Amount; /** doors standing open */ doors?: number[]; /** structure and services in vivid colours */ vivid?: boolean; palette?: PaletteName; concrete?: ConcreteFinish; steel?: SteelFinish; skin?: Partial<Record<Slot, string>>; /** cut height while moving across the plan */ top?: number; /** place, day and north, for true shadows */ sun?: SunPlace; /** seen from behind the visitor, and which person */ third?: boolean; who?: string; /** neighbourhood: kind, height, free strip and place */ city?: { m: CityMode; l: number; f: number; at: CityPlace }; /** in a lift: which, height of the cabin floor, doors 0 to 1, stop it goes to */ ride?: [number, number, number, number] }
 /** Part of the guided tour. `pass`: nothing to look at when it ends. `see`: the walls turn to glass on the way, or at the stop. `ride`: it ends in a lift. */
 interface TourLeg { p: THREE.Vector3[]; pass?: boolean; stair?: boolean; see?: "way" | "stop"; ride?: { lift: Lift; from: number; to: number } }
 /** `x`: seconds of X-ray left. `done`: no more legs will come. */
@@ -738,7 +738,7 @@ export class Visit {
   // ---- shared scene --------------------------------------------------------------------------------------------
   state(): VisitState {
     const c = this.airborne ? this.camera.position : this.head, o = this.o.origin, r = (n: number, k = 1000) => Math.round(n * k) / k;
-    return { v: 1, p: [r(c.x - o.x), r(-(c.z - o.z)), r(c.y - o.y)], yaw: r(wrap(this.yaw)), pitch: r(this.pitch), hour: this.ui.hour, xray: this.ui.xray, floor: this.ui.floor, wall: this.ui.wall, ceiling: this.ui.ceiling, ...(this.ui.leaf !== "veneer" ? { door: this.ui.leaf } : {}), ...(this.ui.crowd !== "none" ? { crowd: this.ui.crowd } : {}), vivid: this.ui.vivid, palette: this.ui.palette, concrete: this.ui.concrete, steel: this.ui.steel, ...(Object.keys(this.ui.skin).length ? { skin: this.ui.skin } : {}), ...(this.ui.third ? { third: true, who: this.ui.who } : {}), ...(this.ride ? { ride: [this.lifts.indexOf(this.ride.lift), r(this.ride.y - o.y), r(this.ride.step === "go" ? 0 : (this.ride.step === "open" || this.ride.step === "out" ? this.ride.to : this.ride.from).door.open, 100), this.ride.lift.stops.indexOf(this.ride.to)] as [number, number, number, number] } : {}), sun: this.ui.sun, ...(this.hop ? { top: r(this.fin.lens.uT.value - o.y) } : {}), doors: this.world?.doors.flatMap((d, i) => (d.hold || d.auto ? [i] : [])) ?? [] };
+    return { v: 1, p: [r(c.x - o.x), r(-(c.z - o.z)), r(c.y - o.y)], yaw: r(wrap(this.yaw)), pitch: r(this.airborne ? this.camera.rotation.x : this.pitch), hour: this.ui.hour, xray: this.ui.xray, floor: this.ui.floor, wall: this.ui.wall, ceiling: this.ui.ceiling, ...(this.ui.leaf !== "veneer" ? { door: this.ui.leaf } : {}), ...(this.ui.crowd !== "none" ? { crowd: this.ui.crowd } : {}), vivid: this.ui.vivid, palette: this.ui.palette, concrete: this.ui.concrete, steel: this.ui.steel, ...(Object.keys(this.ui.skin).length ? { skin: this.ui.skin } : {}), ...(this.city && this.city.mode !== "none" && this.spotAt ? { city: { m: this.city.mode, l: this.city.lift, f: this.city.free, at: this.spotAt } } : {}), ...(this.ui.third && !this.orbit ? { third: true, who: this.ui.who } : {}), ...(this.ride ? { ride: [this.lifts.indexOf(this.ride.lift), r(this.ride.y - o.y), r(this.ride.step === "go" ? 0 : (this.ride.step === "open" || this.ride.step === "out" ? this.ride.to : this.ride.from).door.open, 100), this.ride.lift.stops.indexOf(this.ride.to)] as [number, number, number, number] } : {}), sun: this.ui.sun, ...(this.hop ? { top: r(this.fin.lens.uT.value - o.y) } : {}), doors: this.world?.doors.flatMap((d, i) => (d.hold || d.auto ? [i] : [])) ?? [] };
   }
   /** Live presentation: show the presenter's scene (null = walk on alone from here). */
   follow(s: VisitState | null) {
@@ -761,7 +761,17 @@ export class Visit {
     for (const k of new Set([...Object.keys(s.skin ?? {}), ...Object.keys(this.ui.skin)]) as Set<Slot>) if (s.skin?.[k] !== this.ui.skin[k] && this.sewing[k] !== (s.skin?.[k] ?? null)) void this.wear(k, s.skin?.[k] ?? null);
     if (s.third && s.who && s.who !== this.ui.who) { this.set({ who: personOf(s.who).id }); void this.avatar?.wear(this.ui.who); this.crowd?.as(this.ui.who); }
     if (!!s.third !== this.ui.third) this.behind(!!s.third);
+    this.neighbours(s.city);
     this.dirty = 3;
+  }
+  private cityWant = "";
+  /** The presenter's neighbourhood. Keys never travel: without one here, the photorealistic city becomes plain buildings. */
+  private neighbours(n: VisitState["city"]) {
+    const c = this.city, k = JSON.stringify(n ?? null); if (!c || k === this.cityWant) return; this.cityWant = k;
+    if (!n) { if (c.mode !== "none") this.around("none", false); return; }
+    const m = n.m === "photo" && !c.key ? "blocks" : n.m, moved = JSON.stringify(n.at) !== JSON.stringify(this.spotAt);
+    if (moved) this.spotAt = n.at; if (moved || c.mode !== m) this.around(m, false);
+    if (c.lift !== n.l) this.cityLift(n.l); if (c.free !== n.f) this.cityFree(n.f);
   }
   private crowdWant: Amount = "none";
   private jump(s: VisitState) { const e = this.eye(s); this.stand(new THREE.Vector3(e.x, e.y - EYE, e.z), s.yaw, s.pitch); }
