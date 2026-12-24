@@ -8,14 +8,14 @@ import type { Visit } from "@app/lib/visit/visit";
 import { INSIDE, tell } from "./frame";
 
 export function usePhotos(visit: Visit | null, title: () => string): PhotoApi | undefined {
-  const [on, setOn] = useState(false), [list, setList] = useState<Moment[]>([]), [s, setS] = useState<Pick<PhotoApi, "state" | "email" | "pct" | "error">>({ state: "idle" }), t = useRef(title); t.current = title;
+  const [on, setOn] = useState(false), [list, setList] = useState<Moment[]>([]), [s, setS] = useState<Pick<PhotoApi, "state" | "email" | "pct" | "error" | "width">>({ state: "idle" }), /** the account may ask for pictures */ may = useRef(false), /** the camera was pressed before knowing it */ first = useRef(false), now = useRef(visit); now.current = visit; const t = useRef(title); t.current = title;
   useEffect(() => { setList([]); setS({ state: "idle" }); if (!visit) return; visit.moments.onChange = () => setList(visit.moments.list); return () => { visit.moments.onChange = null; }; }, [visit]);
   useEffect(() => {
     if (!INSIDE) return;
     const hear = (e: MessageEvent) => {
       const m = e.data as ToVisit; if (e.source !== window.parent || e.origin !== location.origin || m?.ifcTour !== 1 || m.t !== "imagens") return;
       if (m.mostra !== undefined) setOn(m.mostra);
-      if (m.pode !== undefined) setS(m.pode ? { state: "confirm", email: m.email } : { state: "denied" });
+      if (m.pode !== undefined) { may.current = m.pode; const was = first.current; first.current = false; if (was) { if (m.pode) now.current?.keepView(); setS({ state: "idle" }); } else setS(m.pode ? { state: "confirm", email: m.email, width: m.largura } : { state: "denied" }); }
       if (m.envio !== undefined) setS((x) => ({ state: m.envio! > 100 ? "sent" : "sending", email: x.email, pct: m.envio }));
       if (m.erro) setS((x) => ({ state: "failed", email: x.email, error: m.erro }));
     };
@@ -23,6 +23,7 @@ export function usePhotos(visit: Visit | null, title: () => string): PhotoApi | 
   }, []);
   if (!INSIDE || !on || !visit) return undefined;
   return {
+    shoot: () => { if (may.current) { visit.keepView(); return true; } if (!first.current) { first.current = true; visit.lookOff(); tell({ t: "imagens", passo: "pedir" }); } return false; },
     list, ...s, back: () => setS({ state: "idle" }), ask: () => { setS({ state: "asking" }); tell({ t: "imagens", passo: "pedir" }); },
     send: () => {
       const l = visit.moments.list; if (!l.length) return; setS((x) => ({ state: "packing", email: x.email }));

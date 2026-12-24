@@ -7,7 +7,8 @@ import Minimap from "./Minimap";
 import NotesPanel from "./NotesPanel";
 import type { NotesApi } from "./useNotes";
 import MeetPanel, { MeetName, type MeetApi } from "./MeetPanel";
-import PhotoPanel, { type PhotoApi } from "./PhotoPanel";
+import PhotoPanel, { Retro, type PhotoApi } from "./PhotoPanel";
+import { EXTRA } from "./lib/visit/moments";
 import UnrealPanel, { type UnrealApi } from "./UnrealPanel";
 import { PEOPLE } from "./lib/visit/people";
 import faces from "./lib/visit/people/people.webp?inline";
@@ -40,6 +41,9 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet
   const talk = meet?.lines ?? [], last = talk[talk.length - 1], [read, setRead] = useState(0), unread = open === "chat" ? 0 : talk.filter((l) => l.id > read && !l.mine && l.uid).length, [fresh, setFresh] = useState(false);
   useEffect(() => { if (!last) return; if (open === "chat") { setRead(last.id); setFresh(false); return; } if (last.mine || last.id <= read) return; setFresh(true); const h = setTimeout(() => setFresh(false), 7000); return () => clearTimeout(h); }, [last?.id, open === "chat"]); // eslint-disable-line react-hooks/exhaustive-deps
   const [lost, setLost] = useState(false);
+  // The camera: pictures chosen by the visitor, besides the automatic ones.
+  const [flash, setFlash] = useState(0), taken = photos?.list.filter((m) => m.mine).length ?? 0, click = () => { if (taken < EXTRA && photos?.shoot()) setFlash((n) => n + 1); }, press = useRef(click); press.current = click;
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.code !== "KeyF" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement | null)?.tagName ?? "")) return; if (!follow && ui?.phase === "ready" && ui.mode !== "enter") press.current(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [ui?.phase, ui?.mode]); // eslint-disable-line react-hooks/exhaustive-deps
   // At the end of the guided tour the views it kept are offered, for a moment.
   const [ended, setEnded] = useState(false), was = useRef(ui?.mode), many = (photos?.list.length ?? 0) > 1;
   useEffect(() => { const before = was.current; was.current = ui?.mode; if (before === "tour" && ui?.mode === "walk" && many && photos?.state === "idle") setEnded(true); }, [ui?.mode]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -96,6 +100,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet
               <dt><kbd>Espaço</kbd></dt><dd>Abrir portas</dd>
               <dt><kbd>Ctrl</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Olhar para cima e para baixo</dd>
               <dt><kbd>V</kbd></dt><dd>Ver o personagem</dd>
+              {photos && <><dt><kbd>F</kbd></dt><dd>Fotografar a vista</dd></>}
               {ui.look === "off" ? <><dt>Clique na cena</dt><dd>Olhar com o mouse</dd></> : <><dt>Botão do meio</dt><dd>Raio X</dd><dt><kbd>Esc</kbd></dt><dd>Soltar o mouse</dd></>}
             </dl>
           </div>)}
@@ -121,6 +126,8 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet
           <span className="v-cap" role="status">{lost ? "Não foi possível carregar as pessoas. Verifique a internet e tente de novo." : ui.gathering ? "As pessoas estão chegando…" : "Elas andam, conversam, sentam e trabalham nas mesas com computador."}</span>
         </div>
       )}
+      {ready && !follow && photos && ui.mode !== "enter" && !open && <button className={`v-camera ${touch ? "high" : ""}`} disabled={taken >= EXTRA} title={taken >= EXTRA ? `As ${EXTRA} fotos já foram tiradas. Tire uma da lista para fazer outra.` : "Fotografar esta vista (tecla F) · Premium"} aria-label="Fotografar esta vista" onClick={click}><Retro />{taken > 0 && <em>{taken}</em>}</button>}
+      {flash > 0 && <i key={flash} className="v-flash" aria-hidden="true" />}
       {ready && !follow && photos && open === "photos" && <PhotoPanel api={photos} visit={visit!} />}
       {ready && !follow && photos && ended && open !== "photos" && <button className="v-said" onClick={() => { setEnded(false); visit?.lookOff(); setOpen("photos"); }}>📷 {photos.list.length} momentos do passeio guardados. Receber imagens realistas por e-mail?</button>}
       {ready && !follow && unreal && open === "unreal" && <UnrealPanel api={unreal} />}
