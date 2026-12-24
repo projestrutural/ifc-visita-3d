@@ -170,7 +170,7 @@ export class Visit {
     if (!n || this.dead) return false;
     while (this.busy || this.flight || this.orbit) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; } // not in the middle of a flight or in the lift
     this.o.sources.push(...sources); if (!n.blocks.length) return false;
-    const bare = !w.doors.length && n.doors.length > 0, deep = bare || n.blocks.some((b) => b.kind === "site" || (b.kind === "floor" && b.box.min.y < w.groundY - 1.5));
+    const bare = !w.doors.length && n.doors.length > 0, deep = bare || n.blocks.some((b) => b.kind === "site" || ((b.kind === "floor" || b.kind === "concrete") && b.box.min.y < w.groundY - (b.kind === "floor" ? 1.5 : 0.3)));
     w.blocks.push(...n.blocks); w.doors.push(...n.doors); w.belts.push(...n.belts); assignWays(w.belts); w.box.union(n.box); w.root.add(n.root);
     if (n.blocks.some((b) => b.kind === "wall")) w.archBox.union(n.archBox);
     w.triangles += n.triangles; w.original += n.original; w.dropped += n.dropped; w.cut += n.cut; w.roofs += n.roofs; w.fixedNames.push(...n.fixedNames); w.seats.push(...n.seats); w.computers.push(...n.computers); w.care += n.care;
@@ -231,6 +231,34 @@ export class Visit {
   private veil(l: Block[]) { for (const b of l) { const m = this.fin.veil.get(b.kind); if (!m || b.barrier) continue; const mesh = new THREE.Mesh(b.geometry, m); mesh.visible = false; mesh.matrixAutoUpdate = false; mesh.renderOrder = 2; this.scene.add(mesh); this.veils.push({ mesh, box: b.box }); } }
 
   // ---- scenery -------------------------------------------------------------------------------------------------
+  /** Squares of side `c` inside pits and openings of the ground floor: a slab below the ground, open above it and closed all around by walls or by the slab itself. */
+  private pits(w: World, c: number): [number, number][] {
+    const y = w.groundY - 0.08, g = this.ground!, seeds = new Map<string, THREE.Vector3>(), done = new Set<string>(), out = new Map<string, [number, number]>(), o = new THREE.Vector3(), d = new THREE.Vector3();
+    for (const b of w.blocks) {
+      if ((b.kind !== "floor" && b.kind !== "concrete") || b.barrier || b.box.min.y > y - 0.2) continue;
+      const P = b.geometry.getAttribute("position").array, N = b.geometry.getAttribute("normal").array, I = b.geometry.index!.array;
+      for (let k = 0; k < I.length; k += 3) {
+        const p = I[k]! * 3, q = I[k + 1]! * 3, s = I[k + 2]! * 3; if (N[p + 1]! < 0.9 || P[p + 1]! > y - 0.2 || P[p + 1]! < y - 6 || seeds.size > 24000) continue;
+        const n = Math.min(300, Math.ceil(Math.max(Math.hypot(P[q]! - P[p]!, P[q + 2]! - P[p + 2]!), Math.hypot(P[s]! - P[p]!, P[s + 2]! - P[p + 2]!)) / 0.2));
+        for (let u = 0; u <= n; u++) for (let v = 0; v <= n - u; v++) { const a = (u + 0.33) / (n + 1), e = (v + 0.33) / (n + 1), x = P[p]! + (P[q]! - P[p]!) * a + (P[s]! - P[p]!) * e, z = P[p + 2]! + (P[q + 2]! - P[p + 2]!) * a + (P[s + 2]! - P[p + 2]!) * e, m = `${Math.floor(x * 4)}|${Math.floor(z * 4)}`; if (!seeds.has(m)) seeds.set(m, new THREE.Vector3(x, P[p + 1]!, z)); }
+      }
+    }
+    // From the entrance outwards, for a second at the most: what matters is where the visit starts.
+    const e = this.entry!.p, end = performance.now() + 1000, far = (s: THREE.Vector3) => (s.x - e.x) ** 2 + (s.z - e.z) ** 2;
+    for (const s of [...seeds.values()].sort((a, b) => far(a) - far(b))) {
+      if (performance.now() > end) break;
+      const i0 = Math.floor(s.x / c), j0 = Math.floor(s.z / c); if (done.has(`${i0}|${j0}`)) continue; if (g.cast(o.set(s.x, s.y + 0.03, s.z), d.set(0, 1, 0), y + 0.7 - s.y)) continue; // covered: a pile cap, a footing
+      const mine = new Map<string, [number, number]>([[`${i0}|${j0}`, [i0, j0]]]), line: [number, number][] = [[i0, j0]]; let closed = true;
+      while (line.length) {
+        const [i, j] = line.pop()!; if (mine.size > 2500 || Math.abs(i - i0) * c > 6 || Math.abs(j - j0) * c > 6) { closed = false; break; }
+        for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) { const m = `${i + a}|${j + b}`; if (mine.has(m) || g.cast(o.set((i + 0.5) * c, y, (j + 0.5) * c), d.set(a, 0, b), c) || g.cast(o.set((i + a + 0.5) * c, y + 0.7, (j + b + 0.5) * c), d.set(0, -1, 0), 0.7)) continue; if (done.has(m)) { closed = false; line.length = 0; break; } /* the outside, already walked */ mine.set(m, [i + a, j + b]); line.push([i + a, j + b]); }
+      }
+      for (const m of mine.keys()) done.add(m); if (!closed || mine.size * c * c < 0.06) continue;
+      const all = [...mine.values()], some = all.filter((_, k) => k % Math.ceil(all.length / 60) === 0), slab = some.filter(([i, j]) => g.cast(o.set((i + 0.5) * c, y, (j + 0.5) * c), d.set(0, -1, 0), 6.5)).length; if (slab < some.length * 0.85) continue; // bare earth between beams
+      for (const [i, j] of all) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) out.set(`${i + a}|${j + b}`, [i + a, j + b]); // up to inside the walls
+    }
+    return [...out.values()];
+  }
   /** Lawn around the building, with a hole where there is a basement or a terrain of its own. */
   private lawn(w: World) {
     // Earth under everything, seen only through the X-ray lens when it opens the ground floor.
@@ -238,7 +266,7 @@ export class Visit {
     soil.position.set(e.x, Math.min(w.box.min.y, w.groundY - 1.4) - 0.3, e.z); soil.visible = false; this.scene.add(soil);
     if (w.blocks.some((b) => b.kind === "site")) return;
     // The lawn is left out exactly where there is a basement floor below, in squares of 50 cm.
-    const c = w.box.getCenter(new THREE.Vector3()), R = 900, C = 0.5, low = new Set<number>(), K = 65536, key = (i: number, j: number) => (i + 32768) * K + j + 32768; let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+    let C = 0.5; const c = w.box.getCenter(new THREE.Vector3()), R = 900, low = new Set<number>(), K = 65536, key = (i: number, j: number) => (i + 32768) * K + j + 32768; let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
     for (const b of w.blocks) {
       if (b.kind !== "floor" || b.box.min.y > w.groundY - 1.5) continue;
       const P = b.geometry.getAttribute("position").array, I = b.geometry.index!.array;
@@ -248,6 +276,8 @@ export class Visit {
         for (let u = 0; u <= n; u++) for (let v = 0; v <= n - u; v++) { const s = u / n, t = v / n, i = Math.floor((P[p]! + (P[q]! - P[p]!) * s + (P[r]! - P[p]!) * t) / C), j = Math.floor((P[p + 2]! + (P[q + 2]! - P[p + 2]!) * s + (P[r + 2]! - P[p + 2]!) * t) / C); low.add(key(i, j)); if (i < i0) i0 = i; if (i > i1) i1 = i; if (j < j0) j0 = j; if (j > j1) j1 = j; }
       }
     }
+    // And over the pits of the lifts, to the centimetres: their walls stop the lawn. With a basement they are part of it.
+    if (!low.size) { const pits = this.pits(w, 0.1); if (pits.length) C = 0.1; for (const [i, j] of pits) { low.add(key(i, j)); i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); } }
     const pos: number[] = [], uv: number[] = [], quad = (x0: number, z0: number, x1: number, z1: number) => { for (const [x, z] of [[x0, z0], [x0, z1], [x1, z1], [x0, z0], [x1, z1], [x1, z0]] as const) { pos.push(x, 0, z); uv.push(x, z); } };
     if (!low.size) quad(c.x - R, c.z - R, c.x + R, c.z + R);
     else {
@@ -337,7 +367,7 @@ export class Visit {
     const far = Array.from({ length: 24 }, (_, i) => new THREE.Vector3(Math.cos(i * 0.2618 + 0.05), 0, Math.sin(i * 0.2618 + 0.05))), views = (p: THREE.Vector3) => { const e = p.clone().setY(p.y + 1.5); return far.filter((d) => !g.cast(e, d, 80)).length; };
     // The facade that faces the front most squarely, for buildings turned in plan.
     const front = this.front(w);
-    let best: (Entry & { s: number; grand: boolean }) | null = null;
+    let best: (Entry & { s: number; grand: boolean }) | null = null, atMark = false;
     // Kept for the report: the other doors considered and why the likely ones were left out.
     const seen: { s: number; t: string }[] = [], label = (d: Door, face: number) => `${d.name.split(":")[0]!.trim().slice(0, 60)}${/:(\d{5,})/.exec(d.name) ? ` [${/:(\d{5,})/.exec(d.name)![1]}]` : ""}, nível ${(d.base - w.groundY).toFixed(2).replace(".", ",")}, ${d.width.toFixed(2).replace(".", ",")} m, ${face > 0.7 ? "frente" : face < -0.7 ? "fundos" : "lateral"}`;
     for (const d of w.doors) {
@@ -359,12 +389,14 @@ export class Visit {
       const out = d.normal.clone().multiplyScalar(sgn), face = out.dot(front);
       let score = face * 16 + Math.min(Math.abs(oa - ob), 9) * 0.6 + (/principal|entrada|social|hall|portaria/i.test(d.name) ? 6 : 0) - (/servi[çc]o|t[ée]cnic|lixo|g[áa]s|dep[óo]sito|garag/i.test(d.name) ? 5 : 0) - (/corta.?fogo|antip[âa]nico|emerg[êe]ncia|\bpcf\b/i.test(d.name) ? 20 : 0) + (/elevador/i.test(d.name) ? 0 : /autom[áa]tic/i.test(d.name) ? 8 : /vidro|pivotante/i.test(d.name) ? 4 : 0) + Math.min(d.width, 4) * 2 + d.leaves.length - rise * 2 - (country ? 0 : 25) - (d.width < 1.4 && w.seats.some((s) => s.kind === "basin" && Math.abs(s.height - d.base) < 1.6 && Math.hypot(s.p.x - inside.x, s.p.z - inside.z) < 3) ? 14 : 0); // a washroom with a door to the yard
       // A cupboard or a meter room behind a narrow outer door: nothing further than 3 m to see from inside.
+      const marked = w.marks.some((m) => Math.abs(m.y - d.base) < 1.6 && Math.hypot(m.x - d.center.x, m.z - d.center.z) < Math.max(2, d.width / 2 + 0.5)); if (marked) score += 60; // the survey mark was set at this door
       const eye = inside.clone().setY(inside.y + 1.3); if (d.width < 1.2 && dirs.every((q) => q.dot(out) > 0.3 || (g.cast(eye, q, 9)?.distance ?? 9) < 3)) score -= 8;
-      seen.push({ s: score, t: `${label(d, face)}: ${score.toFixed(1).replace(".", ",")} pontos${country ? "" : ", dá para um pátio ou lugar fechado"}` });
+      seen.push({ s: score, t: `${label(d, face)}: ${score.toFixed(1).replace(".", ",")} pontos${country ? "" : ", dá para um pátio ou lugar fechado"}${marked ? ", junto ao marco de referência" : ""}` }); atMark ||= marked;
       if (!best || score > best.s) best = { s: score, p: inside, yaw: Math.atan2(out.x, out.z), door: d.center.clone(), out, body, walkIn: true, grand: d.width >= 1.4 || /principal|entrada|social|hall|portaria|autom[áa]tic|vidro|pivotante/i.test(d.name), note: `${d.name.trim()}, ${d.width.toFixed(2).replace(".", ",")} m, ${face > 0.7 ? "frente" : face < -0.7 ? "fundos" : "lateral"}` };
     }
     const names = new Map<string, number>(); for (const x of seen.sort((x, y) => y.s - x.s)) names.set(x.t, (names.get(x.t) ?? 0) + 1);
     this.rivals = [...names].slice(0, 12).map(([t, n]) => (n > 1 ? `${t} (${n} iguais)` : t));
+    if (!atMark) { const m = this.markedWay(w, body, front, views); if (m) return m; }
     if (!best?.grand && main) { const hall = this.openHall(w, main, front, views); if (hall) return hall; } // nothing that looks like a main door: is there a way in without one?
     if (best) return best;
     // The main building shows no outer door: come up to its widest side, then appear inside.
@@ -372,6 +404,21 @@ export class Visit {
     const door = c.clone().addScaledVector(out, (size.x > size.z ? size.z : size.x) / 2), yaw = Math.atan2(out.x, out.z);
     for (const y of [land ? land(c.x, c.z) : w.groundY, ...w.storeys.map((s) => s.y)]) { const p = this.spot(c.x, y, c.z, main); if (p) return { p, yaw, door, out, body, walkIn: false }; }
     return { p: new THREE.Vector3(door.x, w.groundY, door.z).addScaledVector(out, 6), yaw, door, out, body, walkIn: false };
+  }
+  /** The survey mark stands under the edge of the building, where there is no door: people walk in there. */
+  private markedWay(w: World, body: THREE.Box3, front: THREE.Vector3, views: (p: THREE.Vector3) => number): Entry | null {
+    const g = this.ground!, side = new THREE.Vector3(-front.z, 0, front.x); let best: (Entry & { s: number }) | null = null;
+    for (const m of w.marks) {
+      const y = g.height(m.x, m.y + 0.3, m.z, 2); if (y === null || Math.abs(y - w.groundY) > 1.5) continue; const door = new THREE.Vector3(m.x, y, m.z), e = door.clone().setY(y + 1.4);
+      for (const out of [front, front.clone().negate(), side, side.clone().negate()]) {
+        let sky = 0; for (let k = 1; k <= 12 && !sky; k++) { const q = door.clone().addScaledVector(out, k), f = g.height(q.x, y + 0.05, q.z, 0.8); if (f === null) break; if (!g.covered(q.setY(f))) sky = k; }
+        if (!sky || g.cast(e, out, sky + 3)) continue; const see = views(door.clone().addScaledVector(out, sky + 3)); if (see < 4) continue;
+        let p: THREE.Vector3 | null = null;
+        for (const n of [3.5, 4.5, 2.5, 5.5]) for (const u of [0, 0.8, -0.8, 1.6, -1.6]) { if (p) break; const q = door.clone().addScaledVector(out, -n).add(new THREE.Vector3(-out.z, 0, out.x).multiplyScalar(u)), f = g.height(q.x, y + 0.05, q.z, 0.3); if (f !== null && Math.abs(f - y) < 0.12 && g.free(q.x, f, q.z, 0.4) && g.covered(q.setY(f))) p = q; }
+        const s = see * 0.5 - sky + out.dot(front) * 8; if (p && (!best || s > best.s)) best = { s, p, yaw: Math.atan2(out.x, out.z), door, out, body, walkIn: true, note: "acesso aberto junto ao marco de referência do modelo" };
+      }
+    }
+    return best;
   }
   /** Buildings entered through a wide covered hall, open to the air and with no door of its own. The rooms open to it. */
   private openHall(w: World, main: Mass, front: THREE.Vector3, views: (p: THREE.Vector3) => number): Entry | null {
@@ -538,7 +585,7 @@ export class Visit {
   async people(amount: Amount): Promise<boolean> {
     if (!this.world || !this.ground) return false;
     if (!this.crowd) { const c = (this.crowd = new Crowd(this.world, this.ground, this.touch, () => { if (!this.dead && this.crowd === c && (this.ui.crowd !== c.amount || this.ui.gathering !== c.busy)) this.set({ crowd: c.amount, gathering: c.busy }); this.dirty = 3; }, this.o.people)); this.scene.add(c.root); }
-    return this.crowd.set(amount, this.feet);
+    this.crowd.as(this.ui.who); return this.crowd.set(amount, this.feet);
   }
   vivid(on: boolean) {
     this.fin.vivid(on);
@@ -704,7 +751,7 @@ export class Visit {
     if ((s.palette ?? "vivid") !== this.ui.palette) this.palette(s.palette ?? "vivid");
     if ((s.concrete ?? "form") !== this.ui.concrete || (s.steel ?? "primer") !== this.ui.steel) { this.fin.structure(s.concrete ?? "form", s.steel ?? "primer"); this.set({ concrete: s.concrete ?? "form", steel: s.steel ?? "primer" }); }
     for (const k of new Set([...Object.keys(s.skin ?? {}), ...Object.keys(this.ui.skin)]) as Set<Slot>) if (s.skin?.[k] !== this.ui.skin[k] && this.sewing[k] !== (s.skin?.[k] ?? null)) void this.wear(k, s.skin?.[k] ?? null);
-    if (s.third && s.who && s.who !== this.ui.who) { this.set({ who: personOf(s.who).id }); void this.avatar?.wear(this.ui.who); }
+    if (s.third && s.who && s.who !== this.ui.who) { this.set({ who: personOf(s.who).id }); void this.avatar?.wear(this.ui.who); this.crowd?.as(this.ui.who); }
     if (!!s.third !== this.ui.third) this.behind(!!s.third);
     this.dirty = 3;
   }
@@ -958,6 +1005,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   async person(id: string) {
     const was = this.ui.who; this.set({ who: personOf(id).id }); if (!this.ui.third) this.behind(true); this.dirty = 3;
     if (this.avatar && !(await this.avatar.wear(this.ui.who))) { this.set({ who: this.avatar.who || was }); return false; }
+    this.crowd?.as(this.ui.who);
     try { localStorage.setItem("ifm-who", this.ui.who); } catch { /* private mode */ }
     return true;
   }

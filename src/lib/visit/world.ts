@@ -15,7 +15,7 @@ export interface Leaf { group: THREE.Group; sign: number; slide: THREE.Vector3 |
 export interface Door { center: THREE.Vector3; normal: THREE.Vector3; along: THREE.Vector3; width: number; base: number; name: string; leaves: Leaf[]; open: number; side: number; /** opened with the space bar */ hold: boolean; /** model it comes from */ src?: string; /** opened by itself */ auto: boolean; /** someone of the building is going through */ guest?: THREE.Vector3; /** side it opens to, along `normal`; 0 = not known */ swing: -1 | 0 | 1; /** landing door of a lift: only the lift opens it */ lift?: boolean; /** height of the leaves */ tall?: number; /** shaft or panel: a hand opens it, passing by does not */ closet?: boolean; /** lift-up part of a counter */ flap?: boolean; /** arm of a turnstile or of a car park barrier (also a flap) */ gate?: boolean }
 /** Where people can sit or wash their hands. `p` = floor under the middle, `front` = where it faces (null: not told by its shape). */
 export interface Seat { kind: "seat" | "basin"; p: THREE.Vector3; height: number; front: THREE.Vector3 | null; src: string }
-export interface World { /** escalators, with their steps apart */ belts: Escalator[]; /** furniture that people use */ seats: Seat[]; computers: { p: THREE.Vector3; src: string }[]; /** beds, stretchers: a health building */ care: number; root: THREE.Group; blocks: Block[]; doors: Door[]; box: THREE.Box3; archBox: THREE.Box3; storeys: { name: string; y: number; doors: number; /** open to the sky: no door leads there, the menu does */ roof?: boolean }[]; groundY: number; triangles: number; bearing: number; dropped: number; /** how the doors were understood */ doorKinds: { leaf: number; ajar: number; whole: number; fixed: number; hardware: number; lift: number; /** drawn open, and closed by the visit */ closed: number }; byKind: Partial<Record<Kind, number>>; fixedNames: string[]; /** triangles in the file, before the dense pieces were lightened */ original: number; /** doors that had a wall layer across them */ cut: number; /** slabs taken for tiled roofs */ roofs: number }
+export interface World { /** survey marks, which are not drawn */ marks: THREE.Vector3[]; /** escalators, with their steps apart */ belts: Escalator[]; /** furniture that people use */ seats: Seat[]; computers: { p: THREE.Vector3; src: string }[]; /** beds, stretchers: a health building */ care: number; root: THREE.Group; blocks: Block[]; doors: Door[]; box: THREE.Box3; archBox: THREE.Box3; storeys: { name: string; y: number; doors: number; /** open to the sky: no door leads there, the menu does */ roof?: boolean }[]; groundY: number; triangles: number; bearing: number; dropped: number; /** how the doors were understood */ doorKinds: { leaf: number; ajar: number; whole: number; fixed: number; hardware: number; lift: number; /** drawn open, and closed by the visit */ closed: number }; byKind: Partial<Record<Kind, number>>; fixedNames: string[]; /** triangles in the file, before the dense pieces were lightened */ original: number; /** doors that had a wall layer across them */ cut: number; /** slabs taken for tiled roofs */ roofs: number }
 
 const CELL = 20, CELL_Y = 6;
 /** Dense pieces are kept in smaller blocks, one storey high, so that those behind walls can be left out of the picture one room at a time. */
@@ -111,6 +111,9 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
     if (!ids.length) continue;
     const bs = await s.model.getBoxes(ids); bs.forEach((box, i) => { if (!box.isEmpty() && (box.max.x - box.min.x) * (box.max.z - box.min.z) > 1.5) lids.push({ s: s.id, id: ids[i]!, box: box.clone() }); });
   }
+  // The survey mark is not drawn, but whoever modelled it set it at a known place of the building, usually the way in.
+  const marks: THREE.Vector3[] = [];
+  for (const s of sources) { const ids = s.meta.filter((m) => s.hints?.[m.id]?.mark).map((m) => m.id); if (ids.length) for (const b of await s.model.getBoxes(ids)) if (!b.isEmpty()) marks.push(b.getCenter(new THREE.Vector3())); }
   let level0: number | null = null;
   /** Architects often draw the roof with the slab tool. A sloping one, high up and with nothing over it, is a tiled roof. */
   const tiled = (s: VisitSource, m: ElementMeta, parts: Part[], b: THREE.Box3): Kind | null => {
@@ -347,7 +350,7 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
   storeys.push(...await roofLevels(sources, blocks, storeys[storeys.length - 1]?.y ?? -Infinity));
   const named = storeys.find((s) => /t[ée]rreo|ground|implanta|pilotis/i.test(s.name));
   const groundY = (named ?? storeys.find((s) => !/sub|garag|cisterna|funda|po[çc]o/i.test(s.name)) ?? storeys[0] ?? { y: archBox.isEmpty() ? box.min.y : archBox.min.y }).y;
-  return { root, belts, blocks, doors, box, archBox: archBox.isEmpty() ? box.clone() : archBox, storeys, groundY, triangles, bearing, dropped, original, cut, roofs, doorKinds, byKind, fixedNames: [...fixedNames], seats, computers, care };
+  return { root, marks, belts, blocks, doors, box, archBox: archBox.isEmpty() ? box.clone() : archBox, storeys, groundY, triangles, bearing, dropped, original, cut, roofs, doorKinds, byKind, fixedNames: [...fixedNames], seats, computers, care };
 }
 
 /** Roofs one can stand on, above the last floor with doors: what the sky sees, gathered by height, with the name the project gives to that level. */

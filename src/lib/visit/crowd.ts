@@ -9,12 +9,12 @@ import type { Escalator } from "./escalators";
 
 export type Amount = "none" | "few" | "some" | "several" | "many";
 /** `area` = square metres of floor for each person. `bodies` = how many are drawn at once, on a computer and on a phone. */
-export const AMOUNTS: Record<Amount, { label: string; area: number; top: number; least: number; bodies: [number, number] }> = {
-  none: { label: "Nenhuma", area: Infinity, top: 0, least: 0, bodies: [0, 0] }, few: { label: "Poucas", area: 130, top: 14, least: 3, bodies: [8, 5] }, some: { label: "Algumas", area: 60, top: 32, least: 6, bodies: [14, 7] },
-  several: { label: "Várias", area: 32, top: 60, least: 10, bodies: [20, 9] }, many: { label: "Muitas", area: 17, top: 110, least: 16, bodies: [28, 12] },
+export const AMOUNTS: Record<Amount, { label: string; area: number; top: number; least: number; bodies: [number, number]; /** share of the chairs taken in a room that has many */ full: number }> = {
+  none: { label: "Nenhuma", area: Infinity, top: 0, least: 0, bodies: [0, 0], full: 0 }, few: { label: "Poucas", area: 130, top: 14, least: 3, bodies: [10, 5], full: 0.25 }, some: { label: "Algumas", area: 60, top: 45, least: 6, bodies: [24, 8], full: 0.45 },
+  several: { label: "Várias", area: 32, top: 85, least: 10, bodies: [34, 11], full: 0.65 }, many: { label: "Muitas", area: 17, top: 140, least: 16, bodies: [46, 14], full: 0.85 },
 };
 type Clip = "idle" | "walk" | "sit" | "rest" | "desk" | "read" | "sittalk" | "talk" | "listen" | "phone" | "wait" | "wash";
-interface Place { kind: "desk" | "seat" | "basin"; /** where the person stays */ p: THREE.Vector3; yaw: number; /** square of the plan next to it */ cell: number; by: Human | null; seat: Seat; /** seats that keep company: someone here talks to someone there */ mates: Place[] }
+interface Place { kind: "desk" | "seat" | "basin"; /** where the person stays */ p: THREE.Vector3; yaw: number; /** square of the plan next to it */ cell: number; by: Human | null; seat: Seat; /** seats that keep company: someone here talks to someone there */ mates: Place[]; /** chairs of the same room */ room: Place[] }
 interface Human {
   who: number; tall: number; p: THREE.Vector3; yaw: number; clip: Clip; v: number; pace: number;
   /** seconds left in what is being done */ left: number; path: THREE.Vector3[] | null; at: number; aside: number; place: Place | null; seated: boolean; goal: Place | null; /** after the walk */ then: Clip; thenYaw: number | null; mate: Human | null; say: number; /** getting in or out of a chair */ slide: { a: THREE.Vector3; b: THREE.Vector3; yaw0: number; yaw1: number; t: number; dur: number; out: boolean } | null;
@@ -23,6 +23,9 @@ interface Human {
 }
 interface Body { who: number; root: THREE.Group; mesh: THREE.SkinnedMesh; mixer: THREE.AnimationMixer; acts: Map<string, { a: THREE.AnimationAction; pace: number; w: number }>; head: THREE.Bone | null; look: number; busy: Human | null; due: number; fresh: boolean }
 
+/** From this many chairs on, a room is a place where people gather. */
+const GATHER = 8;
+const U = new THREE.Vector3(), W = new THREE.Vector3();
 const RADIUS = 42, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), damp = (k: number, dt: number) => 1 - Math.exp(-k * dt), ease = (k: number) => k * k * (3 - 2 * k), rand = (a: number, b: number) => a + Math.random() * (b - a), any = <T>(l: T[]) => l[Math.floor(Math.random() * l.length)]!;
 const face = (d: THREE.Vector3) => Math.atan2(-d.x, -d.z);
 
@@ -48,6 +51,20 @@ export class Crowd {
   /** Models came or went: the surroundings are worked out again. */
   reset() { this.empty(); }
   private empty() { this.job++; for (const h of this.people) this.free(h); this.people = []; this.places = []; this.plan = null; this.open = []; this.busy = false; this.centre.x = 1e9; for (const d of this.world.doors) d.guest = undefined; }
+  private rooms: Place[][] = [];
+  /** The character of the visitor: nobody else looks like that, unless it is the uniform of a job. */
+  private me = -1;
+  as(id: string) {
+    const k = PEOPLE.findIndex((p) => p.id === id); if (k === this.me) return; this.me = k; if (this.amount === "none") return;
+    const change = () => { for (const h of this.people) if (this.barredLook(h.who)) { const w = this.pickLook(); if (this.barredLook(w)) continue; if (h.body) { h.body.busy = null; h.body.root.visible = false; h.body = null; } h.who = w; } this.changed(); };
+    change(); void this.load(this.amount).then(() => { if (!this.dead) change(); }).catch(() => undefined);
+  }
+  private barredLook(w: number) { return w === this.me && !PEOPLE[w]!.job; }
+  /** The least seen so far; the ones dressed for a job may come up twice as often. */
+  private pickLook() {
+    const all = this.cast.filter((w) => this.looks.has(w)), have = all.filter((w) => !this.barredLook(w)), l = have.length ? have : all, n = new Map(l.map((w) => [w, (this.people.filter((h) => h.who === w).length + Math.random()) / (PEOPLE[w]!.job ? 2 : 1)]));
+    return l.sort((a, b) => n.get(a)! - n.get(b)!)[0]!;
+  }
   private free(h: Human) { if (h.body) { h.body.busy = null; h.body.root.visible = false; h.body = null; } if (h.place) h.place.by = null; if (h.goal) h.goal.by = null; h.place = h.goal = null; if (h.mate) h.mate.mate = null; h.mate = null; }
 
   private async load(amount: Amount) {
@@ -58,7 +75,7 @@ export class Crowd {
       this.cast = care ? staff.flatMap((x, i) => [x, casual[i]!]).concat(casual.slice(4), suit) : casual.slice(0, 2).concat(suit[0]!, casual.slice(2), suit[1]!);
     }
     const files = new Map<string, Promise<ArrayBuffer>>(), get = (f: string) => { let p = files.get(f); if (!p) files.set(f, (p = this.file(f).then((r) => { if (!r) throw new Error(f); return r; }))); return p; };
-    const next = this.cast.slice(0, want).filter((w) => !this.looks.has(w));
+    const next = this.cast.filter((w) => !this.barredLook(w)).slice(0, want).filter((w) => !this.looks.has(w));
     for (let i = 0; i < next.length; i += 3) await Promise.all(next.slice(i, i + 3).map(async (w) => { const x = PEOPLE[w]!, [b, m, n] = await Promise.all([get(`${x.id}.bin`), get(`moves_${x.moves}.bin`), get(`npc_${x.moves}.bin`)]); if (this.dead) return; const look = await lookOf(b); this.looks.set(w, { ...look, moves: new Map([...movesOf(m, look), ...movesOf(n, look)]) }); }));
   }
 
@@ -78,13 +95,17 @@ export class Crowd {
       const cell = plan.square(s.p.x + (s.front?.x ?? 0) * 0.35, s.p.z + (s.front?.z ?? 0) * 0.35, s.kind === "basin" ? 0.8 : 1.15); if (cell < 0) continue; const c = plan.cells[cell]!;
       const pc = s.kind === "seat" ? pcs.reduce<{ p: THREE.Vector3; d: number } | null>((b, q) => { const d = Math.hypot(q.p.x - s.p.x, q.p.z - s.p.z); return d < (b?.d ?? 1.25) ? { p: q.p, d } : b; }, null) : null, to = pc ? new THREE.Vector3(pc.p.x - s.p.x, 0, pc.p.z - s.p.z).normalize() : null;
       const f = s.front ?? to ?? new THREE.Vector3(c.x - s.p.x, 0, c.z - s.p.z); if (f.lengthSq() < 1e-6) continue; const d = f.clone().normalize();
-      if (s.kind === "basin") { const b = new THREE.Vector3(s.p.x - c.x, 0, s.p.z - c.z); if (b.lengthSq() < 0.02) continue; list.push({ kind: "basin", p: new THREE.Vector3(c.x, c.y, c.z), yaw: face(b), cell, by: null, seat: s, mates: [] }); continue; }
-      list.push({ kind: to && to.dot(d) > 0.45 ? "desk" : "seat", p: new THREE.Vector3(s.p.x, (Math.abs(s.p.y - c.y) < 0.5 ? s.p.y : c.y) + Math.max(-0.05, Math.min(0.1, s.height - 0.46)), s.p.z).addScaledVector(d, -0.03), yaw: face(d), cell, by: null, seat: s, mates: [] });
+      if (s.kind === "basin") { const b = new THREE.Vector3(s.p.x - c.x, 0, s.p.z - c.z); if (b.lengthSq() < 0.02) continue; list.push({ kind: "basin", p: new THREE.Vector3(c.x, c.y, c.z), yaw: face(b), cell, by: null, seat: s, mates: [], room: [] }); continue; }
+      list.push({ kind: to && to.dot(d) > 0.45 ? "desk" : "seat", p: new THREE.Vector3(s.p.x, (Math.abs(s.p.y - c.y) < 0.5 ? s.p.y : c.y) + Math.max(-0.05, Math.min(0.1, s.height - 0.46)), s.p.z).addScaledVector(d, -0.03), yaw: face(d), cell, by: null, seat: s, mates: [], room: [] });
     }
     for (const q of pcs) { const l = list.filter((x) => x.kind === "desk" && Math.hypot(x.p.x - q.p.x, x.p.z - q.p.z) < 1.25).sort((a, b) => a.p.distanceTo(q.p) - b.p.distanceTo(q.p)); for (const x of l.slice(1)) x.kind = "seat"; }
     const ahead = (a: Place, b: Place) => (b.p.x - a.p.x) * -Math.sin(a.yaw) + (b.p.z - a.p.z) * -Math.cos(a.yaw);
     const sits = list.filter((x) => x.kind !== "basin"); for (const a of sits) a.mates = sits.filter((b) => { const d = a.p.distanceTo(b.p); return b !== a && d < 2.3 && (d < 0.95 ? Math.cos(a.yaw - b.yaw) > 0.5 : ahead(a, b) > 0.4 && ahead(b, a) > 0.4); });
-    this.places = list;
+    this.places = list; this.rooms = [];
+    for (const a of sits) if (!a.room.length) { // chairs a step from each other, with no wall between
+      const room = [a]; a.room = room; for (let i = 0; i < room.length; i++) { const q = room[i]!; for (const b of sits) if (!b.room.length && q.p.distanceTo(b.p) < 2.6 && (q.p.distanceTo(b.p) < 1 || this.ground.sees(U.copy(q.p).setY(q.p.y + 1.1), W.copy(b.p).setY(b.p.y + 1.1)))) { b.room = room; room.push(b); } }
+      if (room.length >= GATHER) this.rooms.push(room);
+    }
     const by = (e: Escalator, end: 1 | -1) => { const p = this.mouth(e, end); return close(p) && plan.square(p.x, p.z, 0.8) >= 0; };
     this.off = w.belts.filter((e) => by(e, -1)); this.in = w.belts.filter((e) => by(e, 1));
     // Who is still around keeps going from the same place.
@@ -100,15 +121,18 @@ export class Crowd {
   }
   /** Brings the number of people to what was asked. `later`: the visitor is walking about, so nobody comes up in sight. */
   private fill(later: boolean) {
-    const plan = this.plan; if (!plan || !this.open.length) return; const A = AMOUNTS[this.amount], area = plan.cells.reduce((n, c) => n + (c.in ? 1 : 0), 0) * plan.size ** 2, want = Math.min(A.top, Math.max(Math.min(A.least, Math.ceil(area / 6)), Math.round(area / A.area))) + this.people.filter((h) => h.ride).length;
+    const plan = this.plan; if (!plan || !this.open.length) return; const A = AMOUNTS[this.amount], area = plan.cells.reduce((n, c) => n + (c.in ? 1 : 0), 0) * plan.size ** 2, base = Math.min(A.top, Math.max(Math.min(A.least, Math.ceil(area / 6)), Math.round(area / A.area))), asked = this.rooms.reduce((n, r) => n + r.length * A.full, 0), cut = Math.min(1, (A.top * 0.7) / Math.max(1, asked)), quota = this.rooms.map((r) => Math.round(r.length * A.full * cut)), gather = quota.reduce((n, q) => n + q, 0),
+      want = Math.min(A.top, base + gather) + this.people.filter((h) => h.ride).length;
     if (!later) for (const e of new Set([...this.off, ...this.in])) for (let u = rand(1, 5); u < e.last; u += rand(1.6, 5) * Math.max(1, A.area / 40)) this.mount(e, u);
     while (this.people.length > want) this.free(this.people.splice(this.people.findIndex((h) => !h.body || this.people.every((x) => x.body)), 1)[0]!);
     const seen = (p: THREE.Vector3) => later && p.distanceTo(this.eye) < 25 && this.ground.sees(this.eye, p.clone().setY(p.y + 1.2)), seats = this.places.filter((x) => !x.by && x.kind !== "basin").sort(() => Math.random() - 0.5), desks = seats.filter((x) => x.kind === "desk"), others = seats.filter((x) => x.kind === "seat");
-    let sat = this.people.filter((h) => h.place).length; const chairs = Math.min(want * 0.55, (seats.length + sat) * 0.7);
-    for (let guard = 0; this.people.length < want && guard < want * 6; guard++) {
+    let sat = this.people.filter((h) => h.place).length; const chairs = Math.min(want * 0.85, gather + Math.min(base * 0.65, Math.max(0, seats.length + sat - gather) * 0.7)); // some always walk about
+    // First the rooms with many chairs, each up to its share.
+    const first = this.rooms.flatMap((r, i) => r.filter((x) => !x.by).sort(() => Math.random() - 0.5).slice(0, Math.max(0, quota[i]! - r.filter((x) => x.by).length))).sort(() => Math.random() - 0.5);
+    for (let guard = 0; this.people.length < want && guard < want * 8; guard++) {
       const h = this.human();
-      if (sat < chairs && (desks.length || others.length)) {
-        const mate = this.people.length && Math.random() < 0.5 ? any(this.people).place?.mates.find((m) => !m.by) : undefined, x = mate ?? (desks.length && (Math.random() < 0.6 || !others.length) ? desks.pop()! : others.pop() ?? desks.pop()!);
+      if (sat < chairs && (first.length || desks.length || others.length)) {
+        const mate = this.people.length && Math.random() < 0.5 ? any(this.people).place?.mates.find((m) => !m.by) : undefined, x = first.pop() ?? mate ?? (desks.length && (Math.random() < 0.6 || !others.length) ? desks.pop()! : others.pop() ?? desks.pop()!);
         if (!x || x.by || seen(x.p)) continue; x.by = h; h.place = x; h.p.copy(x.p); h.yaw = x.yaw; h.seated = true; sat++; this.rest(h); h.left *= Math.random(); this.people.push(h); continue;
       }
       const c = plan.cells[any(this.open)]!; h.p.set(c.x, c.y, c.z); if (seen(h.p) || this.people.some((q) => q.p.distanceTo(h.p) < 0.8)) continue; h.left = rand(0, 6); h.clip = any<Clip>(["wait", "phone", "idle"]); this.people.push(h);
@@ -116,8 +140,7 @@ export class Crowd {
     }
   }
   private human(): Human {
-    const have = this.cast.filter((w) => this.looks.has(w)), n = new Map(have.map((w) => [w, this.people.filter((h) => h.who === w).length + Math.random()])), who = have.sort((a, b) => n.get(a)! - n.get(b)!)[0]!;
-    return { who, tall: rand(0.96, 1.035), p: new THREE.Vector3(), yaw: Math.random() * 6.28, clip: "wait", v: 0, pace: rand(1, 1.3), left: rand(4, 12), path: null, at: 0, aside: 0, place: null, seated: false, goal: null, then: "wait", thenYaw: null, mate: null, say: 0, slide: null, belt: null, ride: null, body: null, seen: 0, looked: Math.random() * 0.3, d: 0, held: 0, glance: 0 };
+    return { who: this.pickLook(), tall: rand(0.96, 1.035), p: new THREE.Vector3(), yaw: Math.random() * 6.28, clip: "wait", v: 0, pace: rand(1, 1.3), left: rand(4, 12), path: null, at: 0, aside: 0, place: null, seated: false, goal: null, then: "wait", thenYaw: null, mate: null, say: 0, slide: null, belt: null, ride: null, body: null, seen: 0, looked: Math.random() * 0.3, d: 0, held: 0, glance: 0 };
   }
 
   // ---- what they do --------------------------------------------------------------------------------------------
@@ -126,7 +149,7 @@ export class Crowd {
   private rest(h: Human) {
     const x = h.place!; h.say = rand(3, 8);
     if (x.kind === "basin") { h.clip = "wash"; h.left = rand(7, 13); return; }
-    h.clip = x.kind === "desk" ? "desk" : Math.random() < 0.5 ? "sit" : "rest"; h.left = x.kind === "desk" ? rand(60, 200) : rand(35, 110);
+    h.clip = x.kind === "desk" ? "desk" : Math.random() < 0.5 ? "sit" : "rest"; h.left = x.kind === "desk" ? rand(90, 280) : rand(60, 200) * (x.room.length >= GATHER ? 1.8 : 1);
   }
   /** Floor in front of an escalator: -1 = where people get on, 1 = where they get off. */
   private mouth(e: Escalator, end: 1 | -1, d = 1.3) { const high = end === e.way; return (high ? e.path[e.count - 1]! : e.path[0]!).clone().addScaledVector(e.along, high ? d : -d); }
@@ -157,7 +180,8 @@ export class Crowd {
     if (h.place) { this.leave(h); return; }
     const plan = this.plan!, r = Math.random(), idle = (k: Place["kind"], far: number) => this.places.filter((x) => x.kind === k && !x.by && Math.hypot(x.p.x - h.p.x, x.p.z - h.p.z) < far);
     if (this.queue <= 0) { h.left = rand(0.2, 1); return; } this.queue--; // one way at a time is worked out
-    const kind = r < 0.27 ? "desk" : r < 0.45 ? "seat" : r < 0.56 ? "basin" : null, l = kind ? idle(kind, 24) : [];
+    const kind = r < 0.28 ? "desk" : r < 0.62 ? "seat" : r < 0.7 ? "basin" : null; let l = kind ? idle(kind, 24) : [];
+    if (kind && kind !== "basin") { const A = AMOUNTS[this.amount], lack = l.filter((x) => x.room.length >= GATHER && x.room.filter((q) => q.by).length < x.room.length * A.full); if (lack.length && Math.random() < 0.75) l = lack; else if (!l.length) l = idle(kind === "desk" ? "seat" : "desk", 24); }
     if (this.off.length && Math.random() < 0.25) { const e = any(this.off), p = this.mouth(e, -1), k = plan.square(p.x, p.z, 0.8); if (k >= 0 && p.distanceTo(h.p) < 28 && this.people.filter((o) => o.belt === e || (o.ride?.e === e && o.ride.step !== "go")).length < 3 && this.send(h, k)) { h.belt = e; h.then = "idle"; h.thenYaw = null; return; } }
     if (l.length) { const x = any(l); if (this.send(h, x.cell)) { h.goal = x; x.by = h; h.then = "idle"; return; } }
     if (r > 0.8) { // someone standing alone nearby is worth a chat
