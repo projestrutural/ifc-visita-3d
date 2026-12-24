@@ -247,6 +247,7 @@ export class Ground {
 export interface Cell { i: number; j: number; x: number; y: number; z: number; room: number; /** indoors */ in: boolean }
 /** Walkable squares of one storey: finds the middle of the rooms and comfortable routes between them. */
 export class Plan {
+  /** Squares that people of the building go round when they can: where the leaf of a door stands open. */ readonly dear = new Set<number>();
   readonly cells: Cell[] = []; readonly seen = new Set<string>(); private readonly at = new Map<string, number>();
   static key(i: number, j: number) { return `${i},${j}`; }
   private readonly o: THREE.Vector3;
@@ -262,7 +263,7 @@ export class Plan {
     let q: number[] = []; this.cells.forEach((c, k) => { if (this.near(k, true).length < 8) { c.room = 1; q.push(k); } });
     while (q.length) { const n: number[] = []; for (const k of q) for (const x of this.near(k)) if (!this.cells[x]!.room) { this.cells[x]!.room = this.cells[k]!.room + 1; n.push(x); } q = n; }
   }
-  private clear(a: Cell, b: Cell, room = 1) { const n = Math.ceil(Math.hypot(a.i - b.i, a.j - b.j) * 2); for (let k = 0; k <= n; k++) { const x = this.at.get(Plan.key(Math.round(a.i + ((b.i - a.i) * k) / n), Math.round(a.j + ((b.j - a.j) * k) / n))); if (x === undefined || this.cells[x]!.room < room) return false; } return true; }
+  private clear(a: Cell, b: Cell, room = 1) { const n = Math.ceil(Math.hypot(a.i - b.i, a.j - b.j) * 2); for (let k = 0; k <= n; k++) { const x = this.at.get(Plan.key(Math.round(a.i + ((b.i - a.i) * k) / n), Math.round(a.j + ((b.j - a.j) * k) / n))); if (x === undefined || this.cells[x]!.room < room || this.dear.has(x)) return false; } return true; }
   /** Costs prefer the middle of the way. Returns distances and where each square was reached from. */
   private flood(from: number) {
     const dist = new Float64Array(this.cells.length).fill(Infinity), prev = new Int32Array(this.cells.length).fill(-1), buckets: number[][] = [[from]]; dist[from] = 0;
@@ -321,7 +322,7 @@ export class Plan {
     push(est(from), from); const done = new Set<number>();
     while (heap.length && done.size < max) {
       const [, k] = pop(); if (done.has(k)) continue; done.add(k); if (k === to) { const l: number[] = []; for (let x: number | undefined = k; x !== undefined; x = prev.get(x)) l.unshift(x); return this.smooth(l); }
-      for (const x of this.near(k, true)) { if (done.has(x)) continue; const a = this.cells[k]!, b = this.cells[x]!, d = g.get(k)! + Math.hypot(a.i - b.i, a.j - b.j) * (1 + 3 / b.room ** 1.5) * (b.in ? 1 : 2.5); if (d < (g.get(x) ?? Infinity)) { g.set(x, d); prev.set(x, k); push(d + est(x), x); } }
+      for (const x of this.near(k, true)) { if (done.has(x)) continue; const a = this.cells[k]!, b = this.cells[x]!, d = g.get(k)! + Math.hypot(a.i - b.i, a.j - b.j) * (1 + 3 / b.room ** 1.5) * (b.in ? 1 : 2.5) * (this.dear.has(x) ? 6 : 1); if (d < (g.get(x) ?? Infinity)) { g.set(x, d); prev.set(x, k); push(d + est(x), x); } }
     }
     return null;
   }

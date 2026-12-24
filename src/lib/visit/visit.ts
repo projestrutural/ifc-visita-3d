@@ -1206,6 +1206,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
       const guest = this.crowd && !this.ui.xray && !x.lift ? x.guest : undefined, want = (remote?.has(i) || (!remote && (x.hold || x.auto)) || guest) ? 1 : 0;
       if (want === x.open) return;
       if (x.open === 0) x.side = this.side(x, guest && !x.hold && !x.auto ? guest : undefined);
+      if (this.crowd && !this.ui.xray && !x.lift && (want ? x.open === 0 && guest && !x.hold && !x.auto : true) && this.crowd.inWay(x, want ? guest : undefined)) { x.stuck = (x.stuck ?? 0) + dt; if (x.stuck < (want ? 2 : 20)) return; } else x.stuck = 0; // the leaf does not go through people
       if (want && !x.lift) this.stepBack(x, dt);
       x.open = want ? Math.min(1, x.open + dt * (roll ? 0.62 : 1.9)) : Math.max(0, x.open - dt * (roll ? 0.5 : 1.6)); moved = true;
       for (const l of x.leaves) { const e = ease(x.open); if (l.slide) { l.home ??= l.group.position.clone(); l.group.position.copy(l.home).addScaledVector(l.slide, e); } else if (l.roll) { for (const p of l.roll.parts) { for (let i = 0; i < p.y.length; i++) p.at.setY(i, Math.min(l.roll.top, p.y[i]! + x.open * l.roll.rise)); p.at.needsUpdate = true; } } else if (l.flap) l.group.quaternion.setFromAxisAngle(l.flap, e * (x.gate ? 1.5 : 1.66)); else if (l.rest !== undefined) l.group.rotation.y = l.rest * (1 - e); else if (!l.whole) l.group.rotation.y = e * 1.5 * l.sign * x.side; }

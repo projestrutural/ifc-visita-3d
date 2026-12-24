@@ -19,7 +19,7 @@ interface Human {
   who: number; tall: number; p: THREE.Vector3; yaw: number; clip: Clip; v: number; pace: number;
   /** seconds left in what is being done */ left: number; path: THREE.Vector3[] | null; at: number; aside: number; place: Place | null; seated: boolean; goal: Place | null; /** after the walk */ then: Clip; thenYaw: number | null; mate: Human | null; say: number; /** getting in or out of a chair */ slide: { a: THREE.Vector3; b: THREE.Vector3; yaw0: number; yaw1: number; t: number; dur: number; out: boolean } | null;
   /** heading for an escalator */ belt: Escalator | null; /** on one: walking onto it, carried, walking off, or waiting on a floor that is not the visitor's */ ride: { e: Escalator; u: number; step: "on" | "go" | "off" | "stay"; to: THREE.Vector3 } | null;
-  body: Body | null; seen: number; looked: number; d: number; held: number; glance: number;
+  body: Body | null; seen: number; looked: number; d: number; held: number; /** seconds waiting at a door */ wait: number; glance: number;
 }
 interface Body { who: number; root: THREE.Group; mesh: THREE.SkinnedMesh; mixer: THREE.AnimationMixer; acts: Map<string, { a: THREE.AnimationAction; pace: number; w: number }>; head: THREE.Bone | null; look: number; busy: Human | null; due: number; fresh: boolean }
 
@@ -28,6 +28,14 @@ const GATHER = 8;
 const U = new THREE.Vector3(), W = new THREE.Vector3();
 const RADIUS = 42, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), damp = (k: number, dt: number) => 1 - Math.exp(-k * dt), ease = (k: number) => k * k * (3 - 2 * k), rand = (a: number, b: number) => a + Math.random() * (b - a), any = <T>(l: T[]) => l[Math.floor(Math.random() * l.length)]!;
 const face = (d: THREE.Vector3) => Math.atan2(-d.x, -d.z);
+
+/** Width of a leaf that turns on its hinge; 0 for doors that slide, roll or lift. */
+const turning = (d: Door) => (d.leaves.length && d.leaves.every((l) => !l.slide && !l.whole && !l.flap && !l.roll) ? d.width / d.leaves.length : 0);
+/** Whether somebody at `p` stands where the leaves pass on their way. `side`: the one they open to. */
+function swept(d: Door, p: THREE.Vector3, side: number, pad = 0.24): boolean {
+  const w = turning(d); if (!w || Math.abs(p.y - d.base) > 1) return false;
+  return d.leaves.some((l) => { const x = p.x - l.group.position.x, z = p.z - l.group.position.z, a = (x * d.along.x + z * d.along.z) * l.sign, n = (x * d.normal.x + z * d.normal.z) * side; return a > -pad && n > -pad * 0.5 && Math.hypot(a, n) < w + pad; });
+}
 
 export class Crowd {
   readonly root = new THREE.Group();
@@ -89,7 +97,9 @@ export class Crowd {
     const first = !this.people.length, plan = await this.ground.plan(start, alive, first ? 7 : 4, first ? 6 : 12, RADIUS); if (!alive()) return; this.busy = false; if (!plan) return this.changed();
     const w = this.world, y = plan.level, close = (p: THREE.Vector3) => Math.abs(p.y - y) < 0.8 && Math.hypot(p.x - feet.x, p.z - feet.z) < RADIUS; this.plan = plan;
     this.near = w.doors.filter((d) => d.leaves.length && !d.lift && !d.closet && Math.abs(d.base - y) < 0.7 && Math.hypot(d.center.x - feet.x, d.center.z - feet.z) < RADIUS + 3); this.barred = w.doors.filter((d) => (d.lift || (d.closet && !d.flap)) && Math.abs(d.base - y) < 0.7 && Math.hypot(d.center.x - feet.x, d.center.z - feet.z) < RADIUS + 3);
-    this.open = plan.cells.flatMap((c, k) => (c.in && c.room >= 2 ? [k] : []));
+    const doorway = this.near.filter((d) => turning(d)), at = new THREE.Vector3(); plan.dear.clear();
+    for (const d of doorway) for (const [k, c] of plan.cells.entries()) { if (Math.abs(c.x - d.center.x) > 2.5 || Math.abs(c.z - d.center.z) > 2.5 || Math.abs((c.x - d.center.x) * d.along.x + (c.z - d.center.z) * d.along.z) < 0.22) continue; at.set(c.x, c.y, c.z); if (d.swing ? swept(d, at, d.swing) : swept(d, at, 1) || swept(d, at, -1)) plan.dear.add(k); }
+    this.open = plan.cells.flatMap((c, k) => (c.in && c.room >= 2 && !doorway.some((d) => Math.abs(c.x - d.center.x) < 3 && Math.abs(c.z - d.center.z) < 3 && (swept(d, at.set(c.x, c.y, c.z), 1) || swept(d, at, -1))) ? [k] : [])); // nobody stops where a door opens
     // Furniture in use. One person works at each computer: the one whose chair is closest and turned to it.
     const old = new Map(this.places.map((x) => [x.seat, x])), pcs = w.computers.filter((c) => Math.abs(c.p.y - y - 0.9) < 0.7 && Math.hypot(c.p.x - feet.x, c.p.z - feet.z) < RADIUS), list: Place[] = [];
     for (const s of w.seats) {
@@ -138,11 +148,11 @@ export class Crowd {
         if (!x || x.by || seen(x.p)) continue; h.who = this.pickLook(x); x.by = h; h.place = x; h.p.copy(x.p); h.yaw = x.yaw; h.seated = true; sat++; this.rest(h); h.left *= Math.random(); this.people.push(h); continue;
       }
       const c = plan.cells[any(this.open)]!; h.p.set(c.x, c.y, c.z); if (seen(h.p) || this.people.some((q) => q.p.distanceTo(h.p) < 0.8)) continue; h.left = rand(0, 6); h.clip = any<Clip>(["wait", "phone", "idle"]); this.people.push(h);
-      if (this.people.length < want && Math.random() < 0.4) { const o = this.human(), a = Math.random() * 6.28; o.p.set(c.x + Math.cos(a) * 0.95, c.y, c.z + Math.sin(a) * 0.95); if (plan.square(o.p.x, o.p.z, 0.3) >= 0 && !seen(o.p)) { this.people.push(o); this.chat(h, o); } }
+      if (this.people.length < want && Math.random() < 0.4) { const o = this.human(), a = Math.random() * 6.28; o.p.set(c.x + Math.cos(a) * 0.95, c.y, c.z + Math.sin(a) * 0.95); const at = plan.square(o.p.x, o.p.z, 0.3); if (at >= 0 && !plan.dear.has(at) && !seen(o.p)) { this.people.push(o); this.chat(h, o); } }
     }
   }
   private human(): Human {
-    return { who: this.pickLook(), tall: rand(0.96, 1.035), p: new THREE.Vector3(), yaw: Math.random() * 6.28, clip: "wait", v: 0, pace: rand(1, 1.3), left: rand(4, 12), path: null, at: 0, aside: 0, place: null, seated: false, goal: null, then: "wait", thenYaw: null, mate: null, say: 0, slide: null, belt: null, ride: null, body: null, seen: 0, looked: Math.random() * 0.3, d: 0, held: 0, glance: 0 };
+    return { who: this.pickLook(), tall: rand(0.96, 1.035), p: new THREE.Vector3(), yaw: Math.random() * 6.28, clip: "wait", v: 0, pace: rand(1, 1.3), left: rand(4, 12), path: null, at: 0, aside: 0, place: null, seated: false, goal: null, then: "wait", thenYaw: null, mate: null, say: 0, slide: null, belt: null, ride: null, body: null, seen: 0, looked: Math.random() * 0.3, d: 0, wait: 0, held: 0, glance: 0 };
   }
 
   // ---- what they do --------------------------------------------------------------------------------------------
@@ -188,7 +198,7 @@ export class Crowd {
     if (l.length) { const x = any(l); if (this.send(h, x.cell)) { h.goal = x; x.by = h; h.then = "idle"; return; } }
     if (r > 0.8) { // someone standing alone nearby is worth a chat
       const o = this.people.find((q) => q !== h && !q.mate && !q.path && !q.slide && !q.place && !q.goal && q.left > 3 && q.p.distanceTo(h.p) < 14);
-      if (o) { const d = h.p.clone().sub(o.p).setY(0).normalize(), k = plan.square(o.p.x + d.x, o.p.z + d.z, 0.5); if (k >= 0 && this.send(h, k)) { h.mate = o; o.mate = h; o.left = 60; h.then = "talk"; return; } }
+      if (o) { const d = h.p.clone().sub(o.p).setY(0).normalize(), k = plan.square(o.p.x + d.x, o.p.z + d.z, 0.5); if (k >= 0 && !plan.dear.has(k) && this.send(h, k)) { h.mate = o; o.mate = h; o.left = 60; h.then = "talk"; return; } }
     }
     for (let i = 0; i < 6; i++) { const k = any(this.open), c = plan.cells[k]!, d = Math.hypot(c.x - h.p.x, c.z - h.p.z); if (d < 4 || d > 22) continue; if (this.send(h, k)) { h.then = any<Clip>(["wait", "wait", "phone", "idle"]); h.thenYaw = null; } break; }
     if (!h.path) h.left = rand(3, 8);
@@ -196,8 +206,30 @@ export class Crowd {
   private send(h: Human, cell: number): boolean {
     const plan = this.plan!, a = plan.square(h.p.x, h.p.z, 1.3); if (a < 0) return false; const path = a === cell ? [h.p.clone(), h.p.clone()] : plan.quick(a, cell, 5000); if (!path || path.length < 2) return false;
     for (let i = 1; i < path.length; i++) for (const d of this.barred) { const s = (p: THREE.Vector3) => (p.x - d.center.x) * d.normal.x + (p.z - d.center.z) * d.normal.z, p = path[i - 1]!, q = path[i]!, m = s(p), n = s(q); if (m * n > 0 || m === n) continue; const t = m / (m - n), u = (p.x + (q.x - p.x) * t - d.center.x) * d.along.x + (p.z + (q.z - p.z) * t - d.center.z) * d.along.z; if (Math.abs(u) < d.width / 2 + 0.1) return false; } // not through a shaft
-    if (h.mate) { this.part(h); } h.path = path; h.at = 0; h.clip = "idle"; return true;
+    if (h.mate) { this.part(h); } h.path = this.through(path, cell); h.at = 0; h.clip = "idle"; return true;
   }
+  /** Goes through each door by the middle and straight on until past the end of its leaf, so as not to cut across it. */
+  private through(path: THREE.Vector3[], end: number): THREE.Vector3[] {
+    const plan = this.plan!, cuts: { d: Door; s: number; i: number; t: number }[] = [];
+    for (let i = 1; i < path.length; i++) for (const d of this.near) {
+      if (!turning(d)) continue; const p = path[i - 1]!, q = path[i]!, m = (p.x - d.center.x) * d.normal.x + (p.z - d.center.z) * d.normal.z, n = (q.x - d.center.x) * d.normal.x + (q.z - d.center.z) * d.normal.z; if (m * n > 0 || m === n) continue;
+      const t = m / (m - n), u = (p.x + (q.x - p.x) * t - d.center.x) * d.along.x + (p.z + (q.z - p.z) * t - d.center.z) * d.along.z; if (Math.abs(u) < d.width / 2 + 0.15) cuts.push({ d, s: Math.sign(n - m), i, t });
+    }
+    if (!cuts.length || cuts.length > 8) return path; cuts.sort((a, b) => a.i - b.i || a.t - b.t);
+    const start = path[0]!, out = [start]; let from = plan.square(start.x, start.z, 1.3), last = start; if (from < 0) return path;
+    const spot = (d: Door, s: number) => { const w = turning(d); for (const r of [w + 0.45, w + 0.25, w, 0.7, 0.5]) { const x = d.center.x + d.normal.x * s * r, z = d.center.z + d.normal.z * s * r, k = plan.square(x, z, plan.size * 0.75); if (k >= 0) return { k, p: new THREE.Vector3(x, plan.cells[k]!.y, z) }; } return null; };
+    const far = (d: Door, p: THREE.Vector3, s: number) => ((p.x - d.center.x) * d.normal.x + (p.z - d.center.z) * d.normal.z) * s;
+    const go = (to: number) => { if (from === to) return true; const l = plan.quick(from, to, 3000); if (!l) return false; out.push(...l.slice(1)); return true; };
+    for (const [i, { d, s }] of cuts.entries()) {
+      const a = spot(d, -s), b = spot(d, s); if (!a || !b) return path; const near = far(d, last, -s) < far(d, a.p, -s) && Math.abs((last.x - d.center.x) * d.along.x + (last.z - d.center.z) * d.along.z) < d.width / 2 + 0.3; // already at the door
+      if (!near) { if (!go(a.k)) return path; if (out.length > 1) out[out.length - 1] = a.p; else out.push(a.p); }
+      const rest = path[path.length - 1]!, close = i === cuts.length - 1 && far(d, rest, s) < far(d, b.p, s) && Math.abs((rest.x - d.center.x) * d.along.x + (rest.z - d.center.z) * d.along.z) < d.width / 2 + 0.3; if (close) { out.push(rest); return out; }
+      out.push(b.p); last = b.p; from = b.k;
+    }
+    return go(end) && out.length > 1 ? out : path;
+  }
+  /** Somebody, other than the one it opens for, is where the leaves of this door pass. */
+  inWay(d: Door, but?: THREE.Vector3) { return !!turning(d) && this.near.includes(d) && this.people.some((h) => h.p !== but && !h.seated && swept(d, h.p, d.side)); }
   private part(h: Human) { const m = h.mate; h.mate = null; if (m) { m.mate = null; if (!m.place) { m.clip = "wait"; m.left = Math.min(m.left, rand(1, 6)); } } }
   /** Gets up and stands beside the chair. */
   private leave(h: Human) {
@@ -227,7 +259,7 @@ export class Crowd {
       return;
     }
     if (h.path) { this.stroll(h, dt, feet, hide); return; }
-    h.left -= dt; h.say -= dt;
+    h.left -= dt; h.say -= dt; if (!h.place && h.left > 0.4 && this.plan!.dear.size && (h.wait -= dt) <= 0) { h.wait = 0.5; const k = this.plan!.square(h.p.x, h.p.z, 0.3); if (k >= 0 && this.plan!.dear.has(k)) h.left = Math.random() * 0.4; } // not in front of a door
     const x = h.place;
     if (x && x.kind !== "basin") { // company at the table or on the next chair
       if (!h.mate && h.say <= 0) { h.say = rand(4, 10); const o = x.mates.map((m) => m.by).find((q) => q && q !== h && q.seated && !q.mate && !q.slide && !q.path); if (o && Math.random() < 0.6) { h.mate = o; o.mate = h; h.clip = "sittalk"; o.clip = "sit"; o.say = h.say; } }
@@ -243,17 +275,23 @@ export class Crowd {
     const path = h.path!, plan = this.plan!; let v = h.v; const fx = -Math.sin(h.yaw), fz = -Math.cos(h.yaw), nx = feet.x - h.p.x, nz = feet.z - h.p.z, fd = Math.hypot(nx, nz);
     if (!hide && fd < 1 && Math.abs(feet.y - h.p.y) < 1 && nx * fx + nz * fz > fd * 0.6 && h.held < 2.5) { v *= Math.max(0, (fd - 0.6) / 0.4); h.held += dt; } else if (fd > 1.4) h.held = 0;
     const q0 = path[h.at]!, q1 = path[Math.min(h.at + 1, path.length - 1)]!, end = path[path.length - 1]!, left = Math.hypot(end.x - h.p.x, end.z - h.p.z); let dx = q1.x - q0.x, dz = q1.z - q0.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+    let lane = false; // at a door: in the middle of the way, and waiting for the leaf to open
+    for (const d of this.near) {
+      const rx = h.p.x - d.center.x, rz = h.p.z - d.center.z; if (rx * rx + rz * rz > 6) continue; const w = turning(d); if (!w) continue; const n = rx * d.normal.x + rz * d.normal.z, u = rx * d.along.x + rz * d.along.z, f = dx * d.normal.x + dz * d.normal.z; if (Math.abs(u) > d.width / 2 + 0.35 || Math.abs(n) > w + 0.6 || Math.abs(f) < 0.4) continue; lane = true;
+      const side = d.open > 0 ? d.side : d.swing, stop = side * n > 0 ? w + 0.3 : 0.45; if (!hide && f * n < 0 && d.open < 0.85 && Math.abs(n) < stop + 0.25 && Math.abs(n) > 0.2 && h.wait < 5) { h.wait += dt; v = h.v = Math.abs(n) < stop ? 0 : Math.min(h.v, (Math.abs(n) - stop) * 4); }
+    }
+    if (!lane) h.wait = 0;
     // Where they would be on the line, then the step to the side.
     const k = plan.square(h.p.x, h.p.z, 0.4), room = k < 0 ? 1 : plan.cells[k]!.room * plan.size; let side = room > 0.75 && left > 1.2 ? 0.24 : 0;
     for (const o of this.people) { if (o === h || Math.abs(o.p.x - h.p.x) > 1.6 || Math.abs(o.p.z - h.p.z) > 1.6) continue; const ox = o.p.x - h.p.x, oz = o.p.z - h.p.z, f = ox * dx + oz * dz, s = ox * -dz + oz * dx; if (f > 0 && f < 1.5 && Math.abs(s) < 0.5 && left > 1.2 && room > 0.6) side = Math.min(0.55, room - 0.25) * (s > 0.1 && !o.path ? -1 : 1); }
-    h.aside += (side - h.aside) * damp(2.5, dt);
+    if (lane) side = 0; h.aside += (side - h.aside) * damp(lane ? 6 : 2.5, dt);
     const along = Math.max(0, Math.min(l, (h.p.x - q0.x) * dx + (h.p.z - q0.z) * dz)) + v * dt, tx = q0.x + dx * along - dz * h.aside, tz = q0.z + dz * along + dx * h.aside;
     const mx = tx - h.p.x, mz = tz - h.p.z, m = Math.hypot(mx, mz), go = Math.min(m, v * dt * 1.35); if (m > 1e-5) { h.p.x += (mx / m) * go; h.p.z += (mz / m) * go; }
     const y = k < 0 ? q1.y : plan.cells[k]!.y; h.p.y += (y - h.p.y) * damp(10, dt);
     if (v > 0.1) h.yaw += wrap(Math.atan2(-(dx - dz * (side - h.aside) * 0.8), -(dz + dx * (side - h.aside) * 0.8)) - h.yaw) * damp(5, dt);
     h.v = Math.min(h.v, 0.35 + left * 1.2);
     if (along >= l - 0.02 || l < 0.02) h.at++;
-    for (const d of this.near) { const rx = h.p.x - d.center.x, rz = h.p.z - d.center.z, n = rx * d.normal.x + rz * d.normal.z, u = rx * d.along.x + rz * d.along.z, toward = (dx * d.normal.x + dz * d.normal.z) * n; if (Math.abs(u) < d.width / 2 + 0.35 && Math.abs(n) < (d.leaves[0]!.roll ? 3 : toward < 0 ? 1.7 : 0.8) && Math.abs(dx * d.normal.x + dz * d.normal.z) > 0.4) d.guest = h.p; }
+    for (const d of this.near) { const rx = h.p.x - d.center.x, rz = h.p.z - d.center.z, n = rx * d.normal.x + rz * d.normal.z, u = rx * d.along.x + rz * d.along.z, toward = (dx * d.normal.x + dz * d.normal.z) * n; if (Math.abs(u) < d.width / 2 + 0.35 && Math.abs(n) < (d.leaves[0]!.roll ? 3 : toward < 0 ? Math.max(1.7, turning(d) + 1.1) : 0.8) && Math.abs(dx * d.normal.x + dz * d.normal.z) > 0.4) d.guest = h.p; }
     if (h.at < path.length - 1) return;
     h.path = null; h.at = 0; h.aside = 0; const g = h.goal; h.goal = null;
     if (g) { h.place = g; if (g.kind === "basin") { h.slide = { a: h.p.clone(), b: g.p.clone(), yaw0: h.yaw, yaw1: g.yaw, t: 0, dur: 0.7, out: false }; } else { h.slide = { a: h.p.clone(), b: g.p.clone(), yaw0: h.yaw, yaw1: g.yaw, t: 0, dur: 1.7, out: false }; h.seated = true; } this.rest(h); }
