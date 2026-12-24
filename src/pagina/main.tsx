@@ -3,12 +3,12 @@ import { createRoot } from "react-dom/client";
 import { Viewer } from "@app/viewer";
 import VisitBar, { type Adding } from "@app/VisitBar";
 import { defaultFilters, excludedIds, type ElementMeta } from "@app/lib/ifc-categories";
-import type { Visit, VisitUi } from "@app/lib/visit/visit";
+import type { Visit, VisitState, VisitUi } from "@app/lib/visit/visit";
 import type { IfcHints } from "@app/lib/visit/door-hints";
 import { screenKind } from "@app/lib/visit/screens";
 import { disciplineOf, visitShows, type Layer } from "@app/lib/visit/finishes";
 import { adrift, matched, overlap, shift, standing, type Standing } from "@app/lib/visit/align";
-import { getTour, TOUR_VERSION, type Tour, type TourModel } from "@app/lib/visit/tour-link";
+import { getTour, TOUR_VERSION, type FromVisit, type Tour, type TourModel, type ToVisit } from "@app/lib/visit/tour-link";
 import { placeOf } from "@app/lib/visit/solar";
 import { useNotes } from "@app/useNotes";
 import workerUrl from "./convert.worker?worker&url";
@@ -23,10 +23,14 @@ const script = async (p: string) => URL.createObjectURL(new Blob([new TextDecode
 const br = (n: number, d = 0) => n.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const secs = (ms: number) => `${br(ms / 1000, 1)} s`;
 
-interface Item { id: string; name: string; size: number; status: string; pct?: number; convert?: number; meta?: ElementMeta[]; off?: Set<number>; bad?: boolean; hints?: IfcHints; layer?: Layer; stand?: Standing; note?: string; fix?: [number, number, number]; move?: [number, number, number]; /** no 3D elements in the file */ empty?: boolean; /** so far away that it cannot belong to the scene */ far?: boolean; /** switched off for the visit only */ skip?: boolean; /** position and filters set in IFC Merger */ from?: Pick<TourModel, "placement" | "filters" | "key"> }
+interface Item { id: string; name: string; size: number; status: string; pct?: number; convert?: number; meta?: ElementMeta[]; off?: Set<number>; bad?: boolean; hints?: IfcHints; layer?: Layer; stand?: Standing; note?: string; fix?: [number, number, number]; move?: [number, number, number]; /** no 3D elements in the file */ empty?: boolean; /** so far away that it cannot belong to the scene */ far?: boolean; /** switched off for the visit only */ skip?: boolean; /** position and filters set in IFC Merger */ from?: Pick<TourModel, "placement" | "filters" | "key" | "layer"> & { /** place in the package */ n: number; auto: boolean } }
 const ZERO = { dx: 0, dy: 0, dz: 0, angle: 0, cx: 0, cy: 0 };
 /** Opened by the "Tour virtual" button of IFC Merger. */
 const TOUR = new URLSearchParams(location.search).get("tour");
+/** Running in a frame of the merger, which has the company's server: links and live presentations pass through it. */
+const INSIDE = !!TOUR && window.parent !== window && new URLSearchParams(location.search).has("dentro");
+type Tell<T> = T extends unknown ? Omit<T, "ifcTour"> : never;
+const tell = (m: Tell<FromVisit>) => { if (INSIDE) window.parent.postMessage({ ifcTour: 1, ...m }, location.origin); };
 /** Is this model where the first one is? If not, says how far and, when the columns agree, how to move it. */
 function place(s: Standing, base: Item): Partial<Item> {
   const o = overlap(s, base.stand!), same = matched(s, base.stand!), off = o.share < 0.3 || o.high < 0.15, m = shift(s, base.stand!), far = m ? Math.hypot(m.by.x, m.by.z) : 0;
@@ -46,6 +50,18 @@ function App() {
   const [ui, setUi] = useState<VisitUi | null>(null), [visit, setVisit] = useState<Visit | null>(null), [result, setResult] = useState<Result | null>(null), [copied, setCopied] = useState(false), [drag, setDrag] = useState(false);
   const all = useRef(items); all.current = items;
   const live = useRef<{ t0: number; prep: number; gaps: number[]; air: number[]; visit: Visit | null }>({ t0: 0, prep: 0, gaps: [], air: [], visit: null });
+  // Live presentation, when inside the merger: `following` = this screen shows the presenter's visit.
+  const follow = useRef({ on: false, s: null as VisitState | null });
+  useEffect(() => {
+    if (!INSIDE) return;
+    const hear = (e: MessageEvent) => {
+      const m = e.data as ToVisit; if (e.source !== window.parent || e.origin !== location.origin || m?.ifcTour !== 1) return;
+      const f = follow.current, v = live.current.visit;
+      if (m.t === "estado") { f.s = m.s as VisitState; if (f.on) v?.follow(f.s); return; }
+      if (m.on === f.on) return; f.on = m.on; v?.follow(m.on ? f.s ?? v.state() : null);
+    };
+    window.addEventListener("message", hear); return () => window.removeEventListener("message", hear);
+  }, []);
   const patch = (id: string, p: Partial<Item>) => setItems((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
   useEffect(() => { void (async () => {
@@ -72,11 +88,12 @@ function App() {
   /** Shows a converted model and finds out what it is and where it stands. */
   const settle = async (id: string, name: string, frag: Uint8Array, hints: IfcHints, from?: Item["from"]) => {
     const v = viewer.current!; await v.load(id, frag, { ...ZERO, ...from?.placement });
-    const meta = await v.elementMeta(id), layer = disciplineOf(meta, name), boxes = meta.length ? await v.model(id)!.getBoxes(meta.map((m) => m.id)) : [], empty = boxes.every((b) => b.isEmpty() || !Number.isFinite(b.min.x) || b.max.distanceTo(b.min) < 1e-6);
+    const meta = await v.elementMeta(id), layer = (from?.layer as Layer | undefined) ?? disciplineOf(meta, name), boxes = meta.length ? await v.model(id)!.getBoxes(meta.map((m) => m.id)) : [], empty = boxes.every((b) => b.isEmpty() || !Number.isFinite(b.min.x) || b.max.distanceTo(b.min) < 1e-6);
     await v.setHidden(id, [...excludedIds(meta, from?.filters ?? defaultFilters(meta).filters)]);
     if (gone.current.has(id)) { await v.remove(id); return; }
     if (empty) { v.setVisible(id, false); patch(id, { status: "", meta, layer, hints, empty, note: undefined }); return; }
     const stand = await standing(v.model(id)!, meta), base = all.current.find((x) => x.stand && x.id !== id && !x.far), at = base ? place(stand, base) : {};
+    if (from?.auto) { at.far = false; at.note = at.fix = undefined; } // chosen by whoever opened the tour
     if (from && !at.far) { at.note = undefined; at.fix = undefined; } // whoever placed it in the merger knows where it goes
     if (at.far) v.setVisible(id, false); // hundreds of metres of nothing would shrink the rest to a dot
     patch(id, { status: "", meta, layer, stand, hints, from, ...at }); v.fit();
@@ -131,12 +148,14 @@ function App() {
       const { models, ...rest } = t; root.dataset.theme = t.theme; viewer.current!.setLook("theme", t.theme === "dark", true); document.title = `${t.title} · Tour virtual`; setTour(rest);
       if (t.v > TOUR_VERSION) throw new Error("O IFC Merger foi atualizado. Recarregue esta página para receber os modelos.");
       if (t.state !== "ready") throw new Error(`O IFC Merger não conseguiu enviar os modelos${t.error ? `: ${t.error}` : ""}. Volte a ele e tente de novo.`);
-      const l = models.map((m) => ({ m, id: Math.random().toString(36).slice(2) })); setItems(l.map(({ m, id }) => ({ id, name: m.name, size: m.size, status: "Na fila", from: { placement: m.placement, filters: m.filters, key: m.key } })));
+      const l = models.map((m) => ({ m, id: Math.random().toString(36).slice(2) })), from = (m: TourModel, n: number) => ({ placement: m.placement, filters: m.filters, key: m.key, layer: m.layer, n, auto: !!t!.auto });
+      if (t.auto) follow.current = { on: t.auto.following, s: follow.current.s ?? ((t.auto.start as VisitState | undefined) ?? null) }; setItems(l.map(({ m, id }) => ({ id, name: m.name, size: m.size, status: "Na fila", from: from(m, l.findIndex((x) => x.id === id)) })));
       for (const [i, { m, id }] of l.entries()) {
         setWait(`Abrindo modelo ${i + 1} de ${l.length}…`); if (gone.current.has(id)) continue; patch(id, { status: "Abrindo" });
-        try { await settling.current(id, m.name, new Uint8Array(await m.frag.arrayBuffer()), m.hints, { placement: m.placement, filters: m.filters, key: m.key }); } catch (e) { patch(id, { status: `Não abriu: ${e instanceof Error ? e.message : e}`, bad: true }); }
+        try { await settling.current(id, m.name, new Uint8Array(await m.frag.arrayBuffer()), m.hints, from(m, i)); } catch (e) { patch(id, { status: `Não abriu: ${e instanceof Error ? e.message : e}`, bad: true }); }
       }
       // Placed by hand or not, a model hundreds of metres over the others would be a second building in the sky.
+      if (t.auto) { setWait(""); setTimeout(() => { if (all.current.some((x) => x.meta && !x.empty)) setVisiting(true); else setError("Os modelos recebidos não têm elementos 3D para visitar."); }, 60); return; }
       const up = all.current.filter((x) => x.meta && !x.empty && !x.far && x.stand); adrift(up.map((x) => x.stand!)).forEach((h, i) => { if (h === null) return; viewer.current!.setVisible(up[i]!.id, false); patch(up[i]!.id, { skip: true, note: `Está ${br(Math.abs(h), 1)} m ${h > 0 ? "acima" : "abaixo"} dos outros modelos, por isso veio desligado. Para usá-lo, acerte o DZ no IFC Merger e abra o Tour virtual de novo.` }); });
       setWait(""); setTimeout(() => { if (all.current.some((x) => x.meta && !x.empty && !x.far)) viewer.current!.fit(); /* the visitor chooses the models and starts */ else setError("Os modelos recebidos não têm elementos 3D para visitar."); }, 60);
     })().catch((e) => { setWait(""); setError(e instanceof Error ? e.message : String(e)); });
@@ -146,7 +165,7 @@ function App() {
   const marks = useNotes({ project: tour?.project, first: tour?.sketches, store: tour ? TOUR : files, models: items.map((x) => { const p = { ...ZERO, ...x.from?.placement }, m = x.move ?? [0, 0, 0]; return { id: x.id, key: x.from?.key, name: x.name, placement: { ...p, dx: p.dx + m[0], dy: p.dy + m[1], dz: p.dz + m[2] }, shown: !!x.meta && !x.skip && !x.far && !x.empty }; }) });
   /** To the merger, which stayed open in its own tab, or to its page. */
   const onOff = (x: Item, on: boolean) => { viewer.current!.setVisible(x.id, on); patch(x.id, { skip: !on }); viewer.current!.fit(); };
-  const goBack = async () => { await marks.flush(); try { if (window.opener && !window.opener.closed) { window.opener.focus(); window.close(); } } catch { /* the other tab moved on */ } setTimeout(() => { if (!window.closed) location.assign(tour!.back); }, 250); };
+  const goBack = async () => { await marks.flush(); if (INSIDE) { tell({ t: "sair" }); return; } try { if (window.opener && !window.opener.closed) { window.opener.focus(); window.close(); } } catch { /* the other tab moved on */ } setTimeout(() => { if (!window.closed) location.assign(tour!.back); }, 250); };
   const pick = (l: FileList | null) => { if (l?.length) add([...l].map((f) => ({ name: f.name, size: f.size, data: () => f.arrayBuffer() }))); };
   const sample = async () => { try { const n = ["arquitetura", "estrutura", "instalacoes"], b = await Promise.all(n.map((x) => bytesOf(`exemplo/${x}.txt`))); add(n.map((x, i) => ({ name: `exemplo_${x}.ifc`, size: b[i]!.byteLength, data: async () => b[i]!.slice(0) }))); } catch (e) { setError(String(e)); } };
 
@@ -156,9 +175,10 @@ function App() {
   const ready3d = items.filter((x) => x.meta && !x.empty && !x.far), open = ready3d.filter((x) => !x.skip), busy = items.some((x) => !x.meta && !x.bad);
   useEffect(() => {
     if (!visiting) return;
-    let off = false; const L = live.current; L.t0 = performance.now(); L.prep = 0; L.gaps = []; L.air = []; L.visit = null;
-    viewer.current!.startVisit(input.current!, ((l) => { inside.current = new Set(l.map((x) => x.id)); joining.current = false; setJoin(null); return l.map(forVisit); })(all.current.filter((x) => x.meta && !x.empty && !x.far && !x.skip)), { map: tour?.site && { x: tour.site.x, y: tour.site.y, zero: tour.site.zero }, site: tour?.site ?? placeOf(all.current.filter((x) => x.meta && !x.skip).map((x) => ({ site: x.hints?.site, arch: x.layer === "arch" }))), people: (n) => bytesOf(`pessoas/${n === "tv.bin" ? "tv.mp4" : n}`), onUi: (u) => { if (off) return; if (u.phase === "ready" && !L.prep) L.prep = performance.now() - L.t0; setUi(u); } })
-      .then((v) => { if (!off) { setVisit(v); L.visit = v; } }).catch((e) => { setError(`A visita não abriu: ${e instanceof Error ? e.message : e}`); setVisiting(false); });
+    let off = false; const L = live.current, F = follow.current, going = all.current.filter((x) => x.meta && !x.empty && !x.far && !x.skip);
+    if (!F.on) tell({ t: "inicio", modelos: going.flatMap((x) => (x.from ? [{ n: x.from.n, layer: x.layer!, placement: x.move ? { ...x.from.placement, dx: x.from.placement.dx + x.move[0], dy: x.from.placement.dy + x.move[1], dz: (x.from.placement.dz ?? 0) + x.move[2] } : x.from.placement }] : [])) }); L.t0 = performance.now(); L.prep = 0; L.gaps = []; L.air = []; L.visit = null;
+    viewer.current!.startVisit(input.current!, ((l) => { inside.current = new Set(l.map((x) => x.id)); joining.current = false; setJoin(null); return l.map(forVisit); })(all.current.filter((x) => x.meta && !x.empty && !x.far && !x.skip)), { map: tour?.site && { x: tour.site.x, y: tour.site.y, zero: tour.site.zero }, site: tour?.site ?? placeOf(all.current.filter((x) => x.meta && !x.skip).map((x) => ({ site: x.hints?.site, arch: x.layer === "arch" }))), people: (n) => bytesOf(`pessoas/${n === "tv.bin" ? "tv.mp4" : n}`), ...(INSIDE ? { onState: (s: VisitState) => tell({ t: "estado", s }), following: F.on, start: F.s ?? undefined } : {}), onUi: (u) => { if (off) return; if (u.phase === "ready" && !L.prep) L.prep = performance.now() - L.t0; setUi(u); } })
+      .then((v) => { if (!off) { setVisit(v); L.visit = v; if (F.on && F.s) v.follow(F.s); } }).catch((e) => { setError(`A visita não abriu: ${e instanceof Error ? e.message : e}`); setVisiting(false); });
     // Smoothness: time between frames, only while the picture is moving.
     let last = 0, pose = "";
     const tick = (t: number) => { if (off) return; requestAnimationFrame(tick); const v = L.visit; if (!v || !L.prep || document.hidden) { last = 0; return; } const p = v.camera.matrixWorld.elements.map((x) => x.toFixed(4)).join(); if (last && p !== pose && t - last < 2000) (v.airborne ? L.air : L.gaps).push(t - last); pose = p; last = t; };
@@ -172,7 +192,7 @@ function App() {
       setResult({ prep: L.prep, fps: g.length > 60 ? at(0.5) : null, worst: g.length > 60 ? at(0.95) : null, air: L.air.length > 30 ? 1000 / [...L.air].sort((a, b) => a - b)[L.air.length >> 1]! : null, info, doorsTotal: Object.entries(info.doorKinds).reduce((n, [k, v]) => (k === "hardware" ? n : n + v), 0) });
     }
     if (document.fullscreenElement) void document.exitFullscreen();
-    viewer.current?.endVisit(); L.visit = null; setVisit(null); setUi(null); setVisiting(false); setCopied(false);
+    viewer.current?.endVisit(); L.visit = null; setVisit(null); setUi(null); setVisiting(false); setCopied(false); tell({ t: "sair" });
   }, []);
 
   const rows: [string, string, string][] = result ? [
@@ -208,13 +228,13 @@ function App() {
             {ready3d.length > 0 && <button className="primary" disabled={busy || !open.length} onClick={() => setVisiting(true)}>{result ? "Visitar de novo" : tour ? "Iniciar tour" : "Visitar"}</button>}
             {tour && <button className="t-sec" onClick={() => void goBack()}>Voltar ao IFC Merger</button>}
             {result && <button className="t-sec" onClick={() => void copy()}>{copied ? "Copiado" : "Copiar resultado"}</button>}
-            {!wait && <label className={open.length ? "t-sec" : "primary t-file"} aria-disabled={!ready}>{items.length ? "Adicionar IFC" : "Abrir arquivos IFC"}<input type="file" accept=".ifc,.IFC" multiple disabled={!ready} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} /></label>}
+            {!wait && !INSIDE && <label className={open.length ? "t-sec" : "primary t-file"} aria-disabled={!ready}>{items.length ? "Adicionar IFC" : "Abrir arquivos IFC"}<input type="file" accept=".ifc,.IFC" multiple disabled={!ready} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} /></label>}
             {!items.length && !TOUR && <button className="t-sec" disabled={!ready} onClick={() => void sample()}>Ver um exemplo</button>}
           </div>
           {text && <textarea readOnly value={text} rows={8} onFocus={(e) => e.target.select()} aria-label="Resultado para copiar" />}
           {!items.length && <p className="t-small">Os arquivos são lidos só neste aparelho e não são enviados. Arquitetura, estrutura e instalações podem vir em arquivos separados.</p>}</>}
         </section>
-        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={adding} notes={marks} /></div>}
+        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={INSIDE ? undefined : adding} notes={marks} /></div>}
       </main>
     </div>
   );

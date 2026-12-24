@@ -137,7 +137,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes }: { 
         </>}
         {ready && !follow && adding && <button aria-expanded={open === "models"} title="Adicionar ou excluir modelos IFC" onClick={() => tog("models")}><Ic n="models" /><span>Modelos</span></button>}
         {ready && !!document.documentElement.requestFullscreen && <button className="v-full" onClick={full}><Ic n="full" /><span>Tela cheia</span></button>}
-        <button onClick={onExit}><Ic n="exit" /><span>Sair</span></button>
+        <button onClick={onExit}><Ic n="exit" /><span>{follow ? "Sair do tour" : "Sair"}</span></button>
       </div>
     </div>
   );
