@@ -322,6 +322,11 @@ export class Finishes {
     if (s === "door") this.setDoor(); else if (s === "floor" || s === "wall" || s === "ceiling") this.set(this.floor, this.wall, this.ceiling); else if (s === "concrete" || s === "steel") this.structure(); else this.outside(s);
     if (old && old !== c) { old.map.dispose(); old.normal?.dispose(); }
   }
+  /** What each surface wears, by name, and which ones have a photographed texture. */
+  names() {
+    const worn = new Set(Object.keys(this.worn).flatMap((s) => ({ floor: ["floor"], wall: ["wall"], ceiling: ["ceiling"], door: ["door"], concrete: ["concrete", "archConcrete"], steel: ["steel"], roof: ["roof", "sheet", "clay"], ground: ["site"] })[s as Slot]));
+    return { kinds: new Map<THREE.Material, string>(Object.entries(this.mats).map(([k, m]) => [m, k])), worn, finishes: { floor: this.floor, wall: this.wall, ceiling: this.ceiling, door: this.door, concrete: this.concrete, archConcrete: this.concrete, steel: this.steel } as Record<string, string> };
+  }
   private outside(s: "roof" | "ground") {
     if (this.worn[s]) { this.dress(s); return; }
     for (const m of this.at(s)) m.normalMap = null;

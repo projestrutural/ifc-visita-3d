@@ -1,0 +1,55 @@
+// While somebody visits, the views worth a photograph are kept by themselves: where the camera is, the sun and how the people stand.
+// Nothing heavy is kept; the pictures are calculated later, elsewhere (packPhotos).
+import * as THREE from "three";
+import type { Ground } from "./ground";
+
+/** One person as posed: one 3 × 4 matrix per bone, already in the scene. */
+export interface Posed { who: string; dye: number; bones: Float32Array }
+export interface Moment { id: number; /** chosen by hand: never replaced */ mine: boolean; score: number; p: THREE.Vector3; yaw: number; pitch: number; fov: number; sun: THREE.Vector3; people: Posed[]; /** small picture for the list */ thumb: string }
+export interface Scene { ground: Ground; eye: THREE.Vector3; yaw: number; pitch: number; sun: THREE.Vector3; people: readonly { p: THREE.Vector3; seated: boolean }[]; /** chairs */ seats: readonly { p: THREE.Vector3 }[]; posed: () => Posed[]; canvas: HTMLCanvasElement }
+
+export const MOST = 6;
+/** Apart by this much (m), or turned this much with another room in front, two views are different pictures. */
+const APART = 9, FOV = 60;
+const V = new THREE.Vector3(), W = new THREE.Vector3();
+
+/** How good a picture this view makes: depth, variety, people at a good distance and openings; nothing in the way. 0 = not worth it. */
+export function rate(g: Ground, eye: THREE.Vector3, yaw: number, people: readonly { p: THREE.Vector3; seated: boolean }[], seats: readonly { p: THREE.Vector3 }[]): number {
+  const d: number[] = []; let open = 0;
+  for (const a of [-0.72, -0.48, -0.24, 0, 0.24, 0.48, 0.72]) for (const h of [-0.12, 0.1]) {
+    V.set(-Math.sin(yaw - a), h, -Math.cos(yaw - a)).normalize(); const r = g.cast(eye, V, 45)?.distance ?? 45; if (r >= 45) open++; d.push(Math.min(r, 16));
+  }
+  const near = d.filter((x) => x < 1.1).length, wall = d.filter((x) => x < 2.3).length, mean = d.reduce((s, x) => s + x, 0) / d.length, mid = Math.min(...d.slice(4, 10)); if (near > 2 || wall > 5 || mid < 2 || mean < 3) return 0;
+  const vary = Math.sqrt(d.reduce((s, x) => s + (x - mean) ** 2, 0) / d.length), fx = -Math.sin(yaw), fz = -Math.cos(yaw); let folk = 0;
+  for (const h of people) {
+    const x = h.p.x - eye.x, z = h.p.z - eye.z, t = x * fx + z * fz, s = Math.abs(x * fz - z * fx); if (t < 0.3 || s > t * 1.05 + 0.3 || Math.abs(h.p.y - eye.y + 1.62) > 2) continue;
+    if (t < 1.9) return 0; if (t < 15 && folk < 8 && g.sees(eye, W.set(h.p.x, h.p.y + (h.seated ? 0.95 : 1.35), h.p.z))) folk++;
+  }
+  let chairs = 0; for (const h of seats) { const x = h.p.x - eye.x, z = h.p.z - eye.z, t = x * fx + z * fz; if (chairs < 10 && t > 1.5 && t < 14 && Math.abs(x * fz - z * fx) < t * 0.8 && Math.abs(h.p.y - eye.y + 1.62) < 1 && g.sees(eye, W.set(h.p.x, h.p.y + 0.85, h.p.z))) chairs++; }
+  // Furnished rooms say more than an empty yard. Seen from outside, a façade is worth it; an empty lawn is not.
+  return Math.max(0, mean * 0.55 + vary * 0.8 + folk * 1.1 + chairs * 0.7 + (open ? 0 : 1.5) - near * 1.5 - wall * 0.8 - (open > 9 ? 8 : open > 5 ? 4 : open > 2 ? 1.5 : 0));
+}
+export class Moments {
+  list: Moment[] = []; /** the person is choosing: the list stays still */ hold = false; private n = 0; private next = 0; onChange: (() => void) | null = null;
+  private snap(s: Scene, score: number, mine: boolean, fov = FOV): Moment {
+    const k = 200 / s.canvas.width, c = document.createElement("canvas"); c.width = 200; c.height = Math.min(150, Math.max(90, Math.round(s.canvas.height * k)));
+    const src = (c.height / 200) * s.canvas.width; c.getContext("2d")!.drawImage(s.canvas, 0, Math.max(0, (s.canvas.height - src) / 2), s.canvas.width, Math.min(src, s.canvas.height), 0, 0, 200, c.height);
+    return { id: ++this.n, mine, score, p: s.eye.clone(), yaw: s.yaw, pitch: mine ? s.pitch : 0, fov, sun: s.sun.clone(), people: s.posed(), thumb: c.toDataURL("image/jpeg", 0.72) };
+  }
+  /** Called right after a frame was drawn (the thumbnail comes from it). */
+  watch(now: number, s: Scene) {
+    if (this.hold || now < this.next) return; this.next = now + 450; if (Math.abs(s.pitch) > 0.3) return;
+    const score = rate(s.ground, s.eye, s.yaw, s.people, s.seats); if (score < 6) return;
+    const turn = (m: Moment) => Math.abs(Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw)));
+    const like = this.list.filter((m) => m.p.distanceTo(s.eye) < APART && (turn(m) < 1.4 || m.p.distanceTo(s.eye) < 2.5));
+    if (like.length) { if (like.some((m) => m.mine || m.score * 1.06 >= score)) return; this.list = this.list.filter((m) => !like.includes(m)); }
+    else if (this.list.length >= MOST) { const low = this.list.filter((m) => !m.mine).sort((a, b) => a.score - b.score)[0]; if (!low || low.score * 1.1 >= score) return; this.list = this.list.filter((m) => m !== low); }
+    this.list = [...this.list, this.snap(s, score, false)].sort((a, b) => a.id - b.id); this.onChange?.();
+  }
+  /** The view of now, as it is. The weakest automatic one leaves if there is no room. */
+  add(s: Scene, fov: number): boolean {
+    if (this.list.length >= MOST) { const low = this.list.filter((m) => !m.mine).sort((a, b) => a.score - b.score)[0]; if (!low) return false; this.list = this.list.filter((m) => m !== low); }
+    this.list = [...this.list, this.snap(s, 1e9, true, fov)]; this.onChange?.(); return true;
+  }
+  drop(id: number) { this.list = this.list.filter((m) => m.id !== id); this.onChange?.(); }
+}

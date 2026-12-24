@@ -7,6 +7,7 @@ import Minimap from "./Minimap";
 import NotesPanel from "./NotesPanel";
 import type { NotesApi } from "./useNotes";
 import MeetPanel, { MeetName, type MeetApi } from "./MeetPanel";
+import PhotoPanel, { type PhotoApi } from "./PhotoPanel";
 import UnrealPanel, { type UnrealApi } from "./UnrealPanel";
 import { PEOPLE } from "./lib/visit/people";
 import faces from "./lib/visit/people/people.webp?inline";
@@ -20,6 +21,7 @@ const P: Record<string, string> = {
   drone: "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM10.5 10.5L6 6M13.5 10.5L18 6M10.5 13.5L6 18M13.5 13.5L18 18M5.5 3a2.5 2.5 0 1 0 0 5M18.5 3a2.5 2.5 0 1 1 0 5M5.5 21a2.5 2.5 0 1 1 0-5M18.5 21a2.5 2.5 0 1 0 0-5", play: "M7 4.5v15l12-7.5z", pause: "M8 5v14M16 5v14",
   pen: "M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.8zM14.5 6l3.5 3.5", ruler: "M3 16.5L16.5 3 21 7.5 7.5 21zM7 12.5l2 2M10 9.5l3 3M13 6.5l2 2",
   chat: "M4 5h16v11H11l-4.5 4v-4H4zM8 9h8M8 12h5",
+  photos: "M4 8h3.5L9 5.5h6L16.5 8H20v11H4zM12 10a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6z",
   unreal: "M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5l-5.4 3 1.2-6L3.3 9.3l6.1-.7z",
   add: "M12 5v14M5 12h14", bin: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3", models: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2", level: "M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5", full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", exit: "M6 6l12 12M18 6L6 18",
 };
@@ -27,8 +29,8 @@ const Ic = ({ n }: { n: keyof typeof P }) => <svg viewBox="0 0 24 24" width="20"
 
 /** Controls over the visit: few, large and in plain words, because clients use them. */
 export interface Adding { pick: (files: FileList) => void; /** models of the visit; one alone cannot leave */ models: { id: string; name: string; info: string; fixed?: boolean }[]; remove: (id: string) => void; /** what is being prepared now */ status: string | null; /** a decision that only the visitor can take */ ask?: { text: string; yes: string; onYes: () => void; no: string; onNo: () => void } | null }
-export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet, unreal }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; adding?: Adding; notes?: NotesApi; /** the people of the same link */ meet?: MeetApi; /** drawn by Unreal Engine, when the merger offers it */ unreal?: UnrealApi }) {
-  const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | "city" | "draw" | "measure" | "chat" | "unreal" | null>(null);
+export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet, unreal, photos }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; adding?: Adding; notes?: NotesApi; /** the people of the same link */ meet?: MeetApi; /** drawn by Unreal Engine, when the merger offers it */ unreal?: UnrealApi; /** realistic pictures of the visit, sent by e-mail */ photos?: PhotoApi }) {
+  const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | "city" | "draw" | "measure" | "chat" | "unreal" | "photos" | null>(null);
   const [note, setNote] = useState<string | null>(null), noting = open === "draw" || open === "measure";
   useEffect(() => { visit?.notes.show(notes?.world ?? [], note); }, [visit, notes?.world, note, ui?.phase === "ready"]);
   useEffect(() => { if (!visit) return; visit.notes.onPick = (id) => { setNote(id); setOpen(notes?.list.find((s) => s.id === id)?.kind === "measure" ? "measure" : "draw"); visit.lookOff(); }; return () => { visit.notes.onPick = null; }; }, [visit, notes?.list]);
@@ -38,6 +40,10 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet
   const talk = meet?.lines ?? [], last = talk[talk.length - 1], [read, setRead] = useState(0), unread = open === "chat" ? 0 : talk.filter((l) => l.id > read && !l.mine && l.uid).length, [fresh, setFresh] = useState(false);
   useEffect(() => { if (!last) return; if (open === "chat") { setRead(last.id); setFresh(false); return; } if (last.mine || last.id <= read) return; setFresh(true); const h = setTimeout(() => setFresh(false), 7000); return () => clearTimeout(h); }, [last?.id, open === "chat"]); // eslint-disable-line react-hooks/exhaustive-deps
   const [lost, setLost] = useState(false);
+  // At the end of the guided tour the views it kept are offered, for a moment.
+  const [ended, setEnded] = useState(false), was = useRef(ui?.mode), many = (photos?.list.length ?? 0) > 1;
+  useEffect(() => { const before = was.current; was.current = ui?.mode; if (before === "tour" && ui?.mode === "walk" && many && photos?.state === "idle") setEnded(true); }, [ui?.mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!ended) return; const h = setTimeout(() => setEnded(false), 15000); return () => clearTimeout(h); }, [ended]);
   const [hint, setHint] = useState(true);
   const [keys, setKeys] = useState<"on" | "fading" | "gone">("on");
   const touch = matchMedia("(pointer: coarse)").matches;
@@ -115,6 +121,8 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet
           <span className="v-cap" role="status">{lost ? "Não foi possível carregar as pessoas. Verifique a internet e tente de novo." : ui.gathering ? "As pessoas estão chegando…" : "Elas andam, conversam, sentam e trabalham nas mesas com computador."}</span>
         </div>
       )}
+      {ready && !follow && photos && open === "photos" && <PhotoPanel api={photos} visit={visit!} />}
+      {ready && !follow && photos && ended && open !== "photos" && <button className="v-said" onClick={() => { setEnded(false); visit?.lookOff(); setOpen("photos"); }}>📷 {photos.list.length} momentos do passeio guardados. Receber imagens realistas por e-mail?</button>}
       {ready && !follow && unreal && open === "unreal" && <UnrealPanel api={unreal} />}
       {ready && !follow && open === "sun" && (
 <SunPanel visit={visit!} ui={ui} />
@@ -145,6 +153,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet
           <button className={open === "measure" ? "on" : ""} aria-expanded={open === "measure"} onClick={() => { setNote(null); tog("measure"); }}><Ic n="ruler" /><span>Medir</span></button></>}
           <button aria-expanded={open === "sun"} onClick={() => tog("sun")}><Ic n="sun" /><span>Sol</span></button>
           <button className={ui.city.state === "on" ? "on" : ""} aria-expanded={open === "city"} onClick={() => tog("city")}><Ic n="city" /><span>Vizinhança</span></button>
+          {photos && <button aria-expanded={open === "photos"} title="Imagens realistas por e-mail" onClick={() => { setEnded(false); tog("photos"); }}><Ic n="photos" /><span>Imagens</span>{photos.list.length > 0 && <em className="here">{photos.list.length}</em>}</button>}
           {unreal && <button aria-expanded={open === "unreal"} title="Recurso Premium" onClick={() => tog("unreal")}><Ic n="unreal" /><span>Unreal</span></button>}
           {ui.storeys.length > 1 && <button aria-expanded={open === "level"} onClick={() => tog("level")}><Ic n="level" /><span>Pavimentos</span></button>}
         </>}

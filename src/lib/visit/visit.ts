@@ -2,6 +2,8 @@
 // It borrows the viewer's renderer and gives it back untouched. `state()` / `follow()` carry the whole scene in a few numbers,
 // for the shared link (start here) and the live presentation (everyone sees what the presenter sees).
 import type { SceneParts } from "./cena";
+import type { PhotoParts } from "./fotos";
+import { Moments, type Scene as Shot } from "./moments";
 import * as THREE from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -596,6 +598,16 @@ export class Visit {
   /** How many people live in the building. False when they could not be loaded. */
   /** What another engine needs to draw this visit: the building as it stands now, the sun and the visitor. */
   sceneParts(): SceneParts { const w = this.world!; return { root: w.root, skip: new Set(w.blocks.filter((b) => b.barrier).map((b) => b.mesh)), feet: this.feet.clone(), yaw: this.yaw, sun: this.sunDir.clone(), night: this.sunDir.y < 0.03 }; }
+  photoParts(): PhotoParts { return { ...this.sceneParts(), ...this.fin.names(), bearing: this.world!.bearing }; }
+  /** Views worth a photograph, kept by themselves during the visit. */
+  readonly moments = new Moments(); private aim1 = false;
+  /** Keeps the view of now too. */
+  keepView() { this.aim1 = true; this.dirty = 3; }
+  private album(now: number) {
+    const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !this.remote && this.xk === 0 && !this.ui.xray, hand = this.aim1; if (!this.ground || (!hand && (!walking || this.ui.third || this.sit || !["walk", "tour"].includes(this.ui.mode)))) return;
+    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: hand ? c.position : this.head, yaw: hand ? c.rotation.y : this.yaw, pitch: hand ? c.rotation.x : this.pitch, sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => cr?.posed() ?? [], canvas: this.o.renderer.domElement };
+    if (hand) { this.aim1 = false; this.moments.add(s, Math.min(75, c.fov)); } else this.moments.watch(now, s);
+  }
   async people(amount: Amount): Promise<boolean> {
     if (!this.world || !this.ground) return false;
     if (!this.crowd) { const c = (this.crowd = new Crowd(this.world, this.ground, this.touch, () => { if (!this.dead && this.crowd === c && (this.ui.crowd !== c.amount || this.ui.gathering !== c.busy)) this.set({ crowd: c.amount, gathering: c.busy }); this.dirty = 3; }, this.o.people)); this.scene.add(c.root); }
@@ -974,11 +986,13 @@ export class Visit {
     if (this.mirror) { this.mirror.shine(this.sunDir, this.sun); }
     this.cast(); if (this.mirror && glass) this.mirror.take(this.level, me);
     if (this.composer && this.ao) { this.ao.enabled = this.xk < 0.02; this.composer.render(dt); } else this.o.renderer.render(this.scene, this.camera);
-    this.notes.draw();
+    this.album(now); this.notes.draw();
     if (this.lent.length) { for (const b of this.lent) if ((b.miss ?? 0) >= BLIND) b.mesh.visible = false; this.lent.length = 0; }
     this.tune(gap);
   }
-  private ratio() { const d = window.devicePixelRatio || 1; return this.level ? Math.min(d, this.best === 1 ? 1.25 : 1.75) : Math.min(d, 1) * 0.85; }
+  private ratio() { const d = window.devicePixelRatio || 1; return this.level ? Math.min(d, this.best === 1 ? 1.25 : 1.75) : Math.min(d, 0.85 + this.soft); }
+  /** On the lowest level the resolution still goes up, little by little, while there is time to spare. */
+  private soft = 0; private softMost = 0.35;
   /** Keeps the walk smooth: contact shadows go first, then resolution. When there is room again, quality comes back, once per level. */
   private tune(gap: number) {
     if (this.airborne) { this.gaps.length = 0; return; } // seen from the air it shows the whole site and says little about the walk
@@ -986,6 +1000,8 @@ export class Visit {
     this.gaps.push(gap); if (this.gaps.length < 90 && !(this.gaps.length >= 8 && this.gaps.reduce((a, b) => a + b, 0) > 2500)) return; // about two seconds of walking
     const mid = this.gaps.sort((a, b) => a - b)[this.gaps.length >> 1]!; this.gaps = [];
 const now = performance.now(), tried = this.tried; this.tried = 0;
+    if (this.level === 0 && this.soft > 0 && mid > 27) { this.softMost = Math.max(0, this.soft - 0.1); this.soft = this.softMost; this.w = 0; this.dirty = 3; return; }
+    if (this.level === 0 && mid < 18.5 && this.soft + 0.05 < this.softMost) { this.soft = Math.min(this.softMost, this.soft + 0.12); this.w = 0; this.dirty = 3; return; }
     // A lower picture that is hardly faster was not the remedy (the scene itself is heavy there): the better one comes back, and stays for a while.
     if (tried && mid > tried * 0.85 && this.level < this.best) { this.cap = (this.level + 1) as 1 | 2; this.keep = now + 45000; this.grade(this.cap); return; }
     if (mid > 36 && this.level > 0 && now > this.keep) { this.capAt = now; this.tried = mid; this.cap = (this.level - 1) as 0 | 1; this.grade(this.cap); }

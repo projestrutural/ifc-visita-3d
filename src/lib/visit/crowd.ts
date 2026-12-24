@@ -1,5 +1,6 @@
 // People of the building: they walk about, talk, sit, work at the computers and wash their hands.
 // Only the surroundings of the visitor are lived in. Everyone there is followed in a few numbers; a body is lent to those who may be seen.
+import type { Posed } from "./moments";
 import * as THREE from "three";
 import { Washrooms, type Washroom } from "./washrooms";
 import { DYES, contact, fromSite, lookOf, movesOf, SCALE, type Look, type PeopleFile } from "./avatar";
@@ -382,6 +383,17 @@ export class Crowd {
       if (!b.fresh && b.due < (h.d > 14 ? 0.066 : h.d > 7 ? 0.04 : 0)) continue; this.pose(h, b, b.due); b.due = 0;
     }
     return shown;
+  }
+  get folk(): readonly { p: THREE.Vector3; seated: boolean }[] { return this.people; }
+  /** Everybody in the picture now, as posed, for a photograph calculated elsewhere. */
+  posed(): Posed[] {
+    if (!this.root.visible) return []; const M = new THREE.Matrix4(), out: Posed[] = [];
+    for (const b of this.bodies) {
+      if (!b.busy || !b.root.visible) continue; b.root.updateMatrixWorld(true); const s = b.mesh.skeleton, bones = new Float32Array(s.bones.length * 12);
+      s.bones.forEach((x, i) => { const e = M.multiplyMatrices(x.matrixWorld, s.boneInverses[i]!).elements; for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) bones[i * 12 + r * 4 + c] = e[c * 4 + r]!; });
+      out.push({ who: PEOPLE[b.busy.who]!.id, dye: this.outfit(b.busy), bones });
+    }
+    return out;
   }
   /** People with the same look wear other colours; a uniform is a uniform. */
   private outfit(h: Human): number {

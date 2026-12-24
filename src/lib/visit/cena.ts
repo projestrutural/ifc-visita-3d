@@ -10,7 +10,7 @@ export interface CenaHeader { formato: 1; titulo: string; pes: [number, number, 
 
 /** Unreal runs in the browser with 4 GB at most, the engine included. */
 const MOST = 420e6, PHOTO = 1024;
-async function photo(t: THREE.Texture): Promise<Uint8Array | null> {
+export async function picture(t: THREE.Texture): Promise<Uint8Array | null> {
   const im = t.image as (CanvasImageSource & { width: number; height: number; data?: ArrayLike<number> }) | null; if (!im?.width) return null;
   const k = Math.min(1, PHOTO / Math.max(im.width, im.height)), c = new OffscreenCanvas(Math.max(1, Math.round(im.width * k)), Math.max(1, Math.round(im.height * k))), g = c.getContext("2d")!;
   if (im.data) { const d = new ImageData(new Uint8ClampedArray(im.data), im.width, im.height), full = new OffscreenCanvas(im.width, im.height); full.getContext("2d")!.putImageData(d, 0, 0); g.drawImage(full, 0, 0, c.width, c.height); }
@@ -24,7 +24,7 @@ export async function packScene(s: SceneParts, titulo: string, most = MOST): Pro
   const materiais: CenaMaterial[] = [], malhas: CenaMalha[] = [], known = new Map<THREE.Material, { n: number; map: THREE.Texture | null }>(), photos = new Map<THREE.Texture, [number, number] | null>();
   const materialOf = async (m: THREE.MeshStandardMaterial) => {
     const k = known.get(m); if (k) return k; let foto: [number, number] | null = null;
-    if (m.map) { if (!photos.has(m.map)) { const b = await photo(m.map).catch(() => null); photos.set(m.map, b && [put(b), b.byteLength]); } foto = photos.get(m.map) ?? null; }
+    if (m.map) { if (!photos.has(m.map)) { const b = await picture(m.map).catch(() => null); photos.set(m.map, b && [put(b), b.byteLength]); } foto = photos.get(m.map) ?? null; }
     const r = { n: materiais.length, map: foto ? m.map : null }; known.set(m, r);
     materiais.push({ nome: m.name || m.type, cor: (m.color ?? new THREE.Color(1, 1, 1)).toArray() as [number, number, number], aspereza: m.roughness ?? 0.8, metal: m.metalness ?? 0, opacidade: m.transparent ? m.opacity : 1, pontos: !!m.vertexColors, foto }); return r;
   };
