@@ -15,6 +15,7 @@ import { useNotes } from "@app/useNotes";
 import { INSIDE, tell, TOUR } from "./frame";
 import { useMeet } from "./useMeet";
 import { useUnreal } from "./useUnreal";
+import { packPhotos } from "@app/lib/visit/fotos";
 import { usePhotos } from "./usePhotos";
 import workerUrl from "./convert.worker?worker&url";
 import "@app/styles.css";
@@ -161,6 +162,14 @@ function App() {
       setWait(""); setTimeout(() => { if (all.current.some((x) => x.meta && !x.empty && !x.far)) viewer.current!.fit(); /* the visitor chooses the models and starts */ else setError("Os modelos recebidos não têm elementos 3D para visitar."); }, 60);
     })().catch((e) => { setWait(""); setError(e instanceof Error ? e.message : String(e)); });
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Pictures of views chosen in the merger: this page only builds the scene, out of sight, and hands it over.
+  const shot = useRef(false);
+  useEffect(() => {
+    const l = tour?.photos; if (!l || shot.current) return;
+    if (error) { shot.current = true; tell({ t: "imagens", passo: "falhou", erro: error }); return; }
+    if (!visit || (ui?.phase !== "ready" && ui?.phase !== "empty")) return; shot.current = true;
+    void (async () => { if (ui.phase === "empty") throw new Error("os modelos não têm elementos para mostrar"); const { blob } = await packPhotos(visit.photoParts(), visit.framed(l), tour.title); tell({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: tour.title }); })().catch((e) => tell({ t: "imagens", passo: "falhou", erro: e instanceof Error ? e.message : String(e) }));
+  }, [tour, visit, ui?.phase, error]);
   // Sketches and measures: of the merger's project, or of these files when they were opened here.
   const files = !TOUR && items.length && items.every((x) => x.meta || x.bad) ? `arq:${items.map((x) => `${x.name}·${x.size}`).sort().join("|")}` : null;
   const marks = useNotes({ project: tour?.project, first: tour?.sketches, store: tour ? TOUR : files, models: items.map((x) => { const p = { ...ZERO, ...x.from?.placement }, m = x.move ?? [0, 0, 0]; return { id: x.id, key: x.from?.key, name: x.name, placement: { ...p, dx: p.dx + m[0], dy: p.dy + m[1], dz: p.dz + m[2] }, shown: !!x.meta && !x.skip && !x.far && !x.empty }; }) });

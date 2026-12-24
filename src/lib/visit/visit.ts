@@ -3,7 +3,8 @@
 // for the shared link (start here) and the live presentation (everyone sees what the presenter sees).
 import type { SceneParts } from "./cena";
 import type { PhotoParts } from "./fotos";
-import { Moments, type Scene as Shot } from "./moments";
+import type { PhotoView } from "./tour-link";
+import { Moments, type Moment, type Scene as Shot } from "./moments";
 import * as THREE from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -598,7 +599,12 @@ export class Visit {
   /** How many people live in the building. False when they could not be loaded. */
   /** What another engine needs to draw this visit: the building as it stands now, the sun and the visitor. */
   sceneParts(): SceneParts { const w = this.world!; return { root: w.root, skip: new Set(w.blocks.filter((b) => b.barrier).map((b) => b.mesh)), feet: this.feet.clone(), yaw: this.yaw, sun: this.sunDir.clone(), night: this.sunDir.y < 0.03 }; }
-  photoParts(): PhotoParts { return { ...this.sceneParts(), ...this.fin.names(), bearing: this.world!.bearing }; }
+  photoParts(): PhotoParts { return { ...this.sceneParts(), ...this.fin.names(), bearing: this.world!.bearing, more: this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [] }; } // a structure by itself stands on a plain floor, with its foundations in sight
+  /** Views chosen in the merger, as moments to photograph. */
+  framed(l: PhotoView[]): Moment[] {
+    const o = this.o.origin; return l.map((v, i) => { const p = new THREE.Vector3(...v.p).add(o), d = new THREE.Vector3(...v.alvo).add(o).sub(p).normalize(), b = v.corte;
+      return { id: i, mine: true, score: 0, p, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))), fov: v.campo, sun: this.sunDir.clone(), people: [], thumb: "", ...(b ? { cut: { min: [b.min[0] + o.x, b.min[2] + o.y, o.z - b.max[1]], max: [b.max[0] + o.x, b.max[2] + o.y, o.z - b.min[1]] } } : {}) }; });
+  }
   /** Views worth a photograph, kept by themselves during the visit. */
   readonly moments = new Moments(); private aim1 = false;
   /** Keeps the view of now too. */

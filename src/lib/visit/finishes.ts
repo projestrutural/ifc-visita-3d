@@ -325,7 +325,7 @@ export class Finishes {
   /** What each surface wears, by name, and which ones have a photographed texture. */
   names() {
     const worn = new Set(Object.keys(this.worn).flatMap((s) => ({ floor: ["floor"], wall: ["wall"], ceiling: ["ceiling"], door: ["door"], concrete: ["concrete", "archConcrete"], steel: ["steel"], roof: ["roof", "sheet", "clay"], ground: ["site"] })[s as Slot]));
-    return { kinds: new Map<THREE.Material, string>(Object.entries(this.mats).map(([k, m]) => [m, k])), worn, finishes: { floor: this.floor, wall: this.wall, ceiling: this.ceiling, door: this.door, concrete: this.concrete, archConcrete: this.concrete, steel: this.steel } as Record<string, string> };
+    return { kinds: new Map<THREE.Material, string>([...Object.entries(this.mats).map(([k, m]): [THREE.Material, string] => [m, k]), [this.ground, "site"]]), worn, finishes: { floor: this.floor, wall: this.wall, ceiling: this.ceiling, door: this.door, concrete: this.concrete, archConcrete: this.concrete, steel: this.steel } as Record<string, string> };
   }
   private outside(s: "roof" | "ground") {
     if (this.worn[s]) { this.dress(s); return; }

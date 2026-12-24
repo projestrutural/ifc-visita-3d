@@ -5,7 +5,7 @@ import type { Ground } from "./ground";
 
 /** One person as posed: one 3 × 4 matrix per bone, already in the scene. */
 export interface Posed { who: string; dye: number; bones: Float32Array }
-export interface Moment { id: number; /** chosen by hand: never replaced */ mine: boolean; score: number; p: THREE.Vector3; yaw: number; pitch: number; fov: number; sun: THREE.Vector3; people: Posed[]; /** small picture for the list */ thumb: string }
+export interface Moment { id: number; /** chosen by hand: never replaced */ mine: boolean; score: number; p: THREE.Vector3; yaw: number; pitch: number; fov: number; sun: THREE.Vector3; people: Posed[]; /** section box, in the axes of the scene */ cut?: { min: [number, number, number]; max: [number, number, number] }; /** small picture for the list */ thumb: string }
 export interface Scene { ground: Ground; eye: THREE.Vector3; yaw: number; pitch: number; sun: THREE.Vector3; people: readonly { p: THREE.Vector3; seated: boolean }[]; /** chairs */ seats: readonly { p: THREE.Vector3 }[]; posed: () => Posed[]; canvas: HTMLCanvasElement }
 
 export const MOST = 12;

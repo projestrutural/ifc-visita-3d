@@ -7,7 +7,7 @@ import type { SceneParts } from "./cena";
 import { picture } from "./cena";
 import type { Moment } from "./moments";
 
-export interface PhotoParts extends SceneParts { kinds: Map<THREE.Material, string>; /** name of the finish of each surface */ finishes: Record<string, string>; /** surfaces with a photographed texture, which goes along */ worn: Set<string>; /** main direction of the building (rad) */ bearing: number }
+export interface PhotoParts extends SceneParts { kinds: Map<THREE.Material, string>; /** name of the finish of each surface */ finishes: Record<string, string>; /** surfaces with a photographed texture, which goes along */ worn: Set<string>; /** main direction of the building (rad) */ bearing: number; /** the ground around it */ more: THREE.Object3D[] }
 /** Above this the pieces that matter least to these views (small, far away) stay out. */
 const PHONE = 110e6, MOST = 220e6;
 /** What the server takes (supabase: imagens_mb, 48). */
@@ -26,7 +26,7 @@ async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number)
     mats.push({ tipo, acabamento: s.finishes[tipo] ?? null, cor: (m.color ?? new THREE.Color(1, 1, 1)).toArray(), aspereza: m.roughness ?? 0.8, metal: m.metalness ?? 0, opacidade: m.transparent ? m.opacity : 1, pontos: !!m.vertexColors, foto, metros: m.map ? 1 / (m.map.repeat.x || 1) : 1 }); return n;
   };
   s.root.updateMatrixWorld(true); const meshes: THREE.Mesh[] = [];
-  const walk = (o: THREE.Object3D) => { if (s.skip.has(o)) return; const m = o as THREE.Mesh; if (m.isMesh && m.geometry.getAttribute("position")?.count) meshes.push(m); o.children.forEach(walk); }; walk(s.root);
+  const walk = (o: THREE.Object3D) => { if (s.skip.has(o)) return; const m = o as THREE.Mesh; if (m.isMesh && m.geometry.getAttribute("position")?.count) meshes.push(m); o.children.forEach(walk); }; walk(s.root); for (const o of s.more) { o.updateMatrixWorld(true); walk(o); }
   const reach = new Map(meshes.map((m) => { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); const b = m.geometry.boundingBox!.clone().applyMatrix4(m.matrixWorld), d = Math.min(...list.map((x) => b.distanceToPoint(x.p))); return [m, b.getSize(new THREE.Vector3()).length() / (1 + d / 6) ** 1.5]; })); meshes.sort((a, b) => reach.get(b)! - reach.get(a)!);
   let left = 0; const v = new THREE.Vector3();
   for (const [k, o] of meshes.entries()) {
@@ -39,7 +39,7 @@ async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number)
     let c = -1; if (C) { const u = new Uint8Array(n * 3); for (let i = 0; i < n; i++) { u[i] = Math.round(C.getX(i) * 255); u[n + i] = Math.round(C.getY(i) * 255); u[2 * n + i] = Math.round(C.getZ(i) * 255); } c = put(u); }
     malhas.push({ m, v: n, i: ni, de: lo, ate: hi, p: put(q), x: put(x), c }); if (k % 60 === 59) await new Promise((ok) => setTimeout(ok, 0));
   }
-  const vistas = list.map((m) => ({ p: m.p.toArray(), giro: m.yaw, olhar: m.pitch, campo: m.fov, sol: m.sun.toArray(), pessoas: m.people.map((h) => ({ quem: h.who, tinta: h.dye, ossos: put(h.bones), n: h.bones.length / 12 })) }));
+  const vistas = list.map((m) => ({ p: m.p.toArray(), giro: m.yaw, olhar: m.pitch, campo: m.fov, sol: m.sun.toArray(), ...(m.cut ? { corte: m.cut } : {}), pessoas: m.people.map((h) => ({ quem: h.who, tinta: h.dye, ossos: put(h.bones), n: h.bones.length / 12 })) }));
   const j = new TextEncoder().encode(JSON.stringify({ formato: 1, titulo, rumo: s.bearing, texturas: new URL("texturas/", document.baseURI).href, gente: new URL("pessoas/", document.baseURI).href, materiais: mats, malhas, vistas })), h = new Uint8Array(Math.ceil(j.length / 4) * 4).fill(32); h.set(j);
   const all = new Blob([new Uint8Array([73, 70, 67, 70]), new Uint32Array([1, h.length]), h, ...data]);
   return { blob: await new Response(all.stream().pipeThrough(new CompressionStream("gzip"))).blob(), left, raw: at };
