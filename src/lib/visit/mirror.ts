@@ -87,19 +87,21 @@ const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(),
 const front = (b: THREE.Box3, p: Pane, rear = false) => { const pick = (n: number, lo: number, hi: number) => ((n > 0) !== rear ? hi : lo); return p.n.x * pick(p.n.x, b.min.x, b.max.x) + p.n.y * pick(p.n.y, b.min.y, b.max.y) + p.n.z * pick(p.n.z, b.min.z, b.max.z) - p.d; };
 const spotOn = (p: Pane, out: THREE.Vector3) => { const i = Math.floor(Math.random() * (p.tris.length / 9)) * 9, T = p.tris; let u = Math.random(), v = Math.random(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const at = (k: number) => T[i + k]! + (T[i + 3 + k]! - T[i + k]!) * u + (T[i + 6 + k]! - T[i + k]!) * v; return out.set(at(0), at(1), at(2)); };
 
-/** Pieces on the same plane make one mirror. Both faces of the glass count, unless one of them is against a wall. */
+/** Pieces close together on the same plane make one mirror. Both faces of the glass count, unless one of them is against a wall. */
 function panesOf(blocks: Block[], g: Ground): Pane[] {
   const l: Pane[] = [];
   for (const b of blocks) {
     const P = b.geometry.getAttribute("position"), N = b.geometry.getAttribute("normal"), I = b.geometry.index!.array;
     for (let i = 0; i < I.length; i += 3) {
       A.fromBufferAttribute(P, I[i]!); B.fromBufferAttribute(P, I[i + 1]!); C.fromBufferAttribute(P, I[i + 2]!); const n = B.clone().sub(A).cross(M3.copy(C).sub(A)), area = n.length() / 2; if (area < 0.01) continue; n.divideScalar(area * 2); if (n.x * N.getX(I[i]!) + n.y * N.getY(I[i]!) + n.z * N.getZ(I[i]!) < 0) n.negate();
-      const d = n.dot(A); let p = l.find((x) => x.n.dot(n) > 0.9999 && Math.abs(x.d - d) < 0.04); if (!p) l.push((p = { n, d, area: 0, box: new THREE.Box3(), tris: [], seen: 0 }));
+      const d = n.dot(A); let p = l.find((x) => x.n.dot(n) > 0.9999 && Math.abs(x.d - d) < 0.04 && (x.box.distanceToPoint(A) < 1.5 || x.box.distanceToPoint(B) < 1.5 || x.box.distanceToPoint(C) < 1.5)); if (!p) l.push((p = { n, d, area: 0, box: new THREE.Box3(), tris: [], seen: 0 }));
       p.area += area; for (const v of [A, B, C]) { p.box.expandByPoint(v); p.tris.push(v.x, v.y, v.z); }
     }
   }
-  const big = l.filter((p) => p.area > 0.3).sort((a, b) => b.area - a.area).slice(0, 60), out: Pane[] = [], room = (p: Pane) => { let s = 0; for (let k = 0; k < 12; k++) s += g.cast(spotOn(p, new THREE.Vector3()).addScaledVector(p.n, 0.15), p.n, 40)?.distance ?? 40; return s; };
+  for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) { const p = l[i]!, q = l[j]!; if (p.n.dot(q.n) > 0.9999 && Math.abs(p.d - q.d) < 0.04 && near(p.box, q.box) < 1.5) { p.area += q.area; p.box.union(q.box); for (const v of q.tris) p.tris.push(v); l.splice(j, 1); j = i; } } // pieces that came in any order
+  const big = l.filter((p) => p.area > 0.12).sort((a, b) => b.area - a.area).slice(0, 1500), rays = big.length > 120 ? 4 : 12, out: Pane[] = [], room = (p: Pane) => { let s = 0; for (let k = 0; k < rays; k++) s += (12 / rays) * (g.cast(spotOn(p, new THREE.Vector3()).addScaledVector(p.n, 0.15), p.n, 40)?.distance ?? 40); return s; };
   for (const p of big) { if (out.includes(p)) continue; const o = big.find((q) => q !== p && q.n.dot(p.n) < -0.9999 && Math.abs(q.d + p.d) < 0.2 && q.box.intersectsBox(p.box.clone().expandByScalar(0.2))); if (!o || room(p) >= Math.min(18, room(o))) out.push(p); }
   return out;
 }
 const M3 = new THREE.Vector3();
+const near = (a: THREE.Box3, b: THREE.Box3) => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x), Math.max(0, a.min.y - b.max.y, b.min.y - a.max.y), Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z));

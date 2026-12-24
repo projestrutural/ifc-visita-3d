@@ -68,6 +68,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes }: { 
       {ready && ui.mode === "enter" && <button className="v-skip" onClick={() => visit?.skip()}>Pular abertura</button>}
       {ready && follow && <div className="v-note">Você está vendo a visita do apresentador</div>}
       {ready && ui.mode === "walk" && ui.door && !ui.lift && <div className="v-key"><kbd>Espaço</kbd> {{ open: "abre a porta", close: "fecha a porta", raise: "levanta o tampo do balcão", lower: "abaixa o tampo do balcão", free: "libera a passagem", block: "fecha a passagem" }[ui.door]}</div>}
+      {ready && ui.mode === "walk" && ui.seated && (touch ? <div className="v-key">Ande para se levantar</div> : <div className="v-key"><kbd>Espaço</kbd> levanta</div>)}
       {ready && ui.lift && (ui.lift.going ? <div className="v-lift" role="status">Elevador: indo para {ui.lift.going}</div> : (
         <div className="v-lift"><b>Elevador</b><div className="v-opts">{ui.lift.stops.map((s, i) => <button key={i} disabled={s.here} onClick={() => visit?.lift(i)}>{!touch && !s.here && <kbd>{ui.lift!.stops.length === 2 ? "Espaço" : i + 1}</kbd>}{s.name}{s.here && <small>você está aqui</small>}</button>).reverse()}</div></div>))}
       {begun && ui.mode === "walk" && keys !== "gone" && (touch
@@ -97,7 +98,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes }: { 
       {ready && !follow && open === "who" && (
         <div className="v-pop v-who">
           <div className="v-tabs"><button className={ui.third ? "" : "on"} onClick={() => { visit?.behind(false); setOpen(null); }}>Ver pelos olhos</button><button className={ui.third ? "on" : ""} onClick={() => visit?.behind(true)}>Ver o personagem</button></div>
-          <div className="v-people">{PEOPLE.map((p, i) => <button key={p.id} className={ui.third && ui.who === p.id ? "on" : ""} aria-pressed={ui.third && ui.who === p.id} aria-label={`${p.label}, ${p.moves === "f" ? "mulher" : "homem"}`} onClick={() => { setLost(false); void visit?.person(p.id).then((ok) => { setLost(!ok); if (ok) setOpen(null); }); }}><i style={{ backgroundImage: `url(${faces})`, backgroundPosition: `${(i / (PEOPLE.length - 1)) * 100}% 0` }} /><span>{p.label}</span></button>)}</div>
+          <div className="v-people">{PEOPLE.map((p, i) => <button key={p.id} className={ui.third && ui.who === p.id ? "on" : ""} aria-pressed={ui.third && ui.who === p.id} aria-label={`${p.label}, ${p.moves === "f" ? "mulher" : "homem"}`} onClick={() => { setLost(false); void visit?.person(p.id).then((ok) => { setLost(!ok); if (ok) setOpen(null); }); }}><i style={{ backgroundImage: `url(${faces})`, backgroundSize: `${PEOPLE.length * 100}% 100%`, backgroundPosition: `${(i / (PEOPLE.length - 1)) * 100}% 0` }} /><span>{p.label}</span></button>)}</div>
           {lost && <span className="v-cap" role="status">Não foi possível carregar este personagem. Verifique a internet e tente de novo.</span>}
         </div>
       )}

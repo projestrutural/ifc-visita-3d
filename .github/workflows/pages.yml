@@ -27,6 +27,15 @@ jobs:
           restore-keys: texturas-
       - run: node scripts/texturas.mjs
         continue-on-error: true
+      # The wide catalogue of ambientCG: each publication brings what is still missing.
+      - uses: actions/cache@v4
+        with:
+          path: public/acg
+          key: acg-${{ hashFiles('scripts/acg.mjs') }}-${{ github.run_id }}
+          restore-keys: acg-
+      - run: node scripts/acg.mjs
+        continue-on-error: true
+        timeout-minutes: 12
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Visit, VisitUi } from "./lib/visit/visit";
 import { CEILINGS, CONCRETES, DOORS, FLOORS, PALETTES, PARTS, STEELS, WALLS, type ConcreteFinish, type PaletteName, type SteelFinish } from "./lib/visit/finishes";
 import { sample, skins, type Skin, type Slot } from "./lib/visit/textures";
+import MoreTextures from "./MoreTextures";
 
 type Tab = "floor" | "wall" | "ceiling" | "door" | "struct" | "roof" | "ground" | "more";
 const TABS: [Tab, string][] = [["floor", "Piso"], ["wall", "Paredes"], ["ceiling", "Teto"], ["door", "Portas"], ["struct", "Estrutura"], ["roof", "Cobertura"], ["ground", "Terreno"], ["more", "Mais"]];
@@ -12,10 +13,10 @@ export default function FinishPanel({ visit, ui }: { visit: Visit; ui: VisitUi }
   const [tab, setTabS] = useState<Tab>(last), [list, setList] = useState<Skin[]>([]), [bad, setBad] = useState(false), setTab = (t: Tab) => { last = t; setBad(false); setTabS(t); };
   useEffect(() => { let on = true; void skins().then((l) => on && setList(l)); return () => { on = false; }; }, []);
   const plain = <K extends string>(all: Record<K, { label: string; dot: string }>, now: K, slot: Slot, pick: (k: K) => void) => <div className="v-opts">{(Object.keys(all) as K[]).map((k) => <button key={k} className={now === k && !ui.skin[slot] ? "on" : ""} aria-pressed={now === k && !ui.skin[slot]} onClick={() => { setBad(false); pick(k); }}><i style={{ background: all[k].dot }} />{all[k].label}</button>)}</div>;
-  const photos = (slot: Slot) => { const l = list.filter((s) => s.para.includes(slot)); return l.length > 0 && <>
+  const photos = (slot: Slot) => { const l = list.filter((s) => s.para.includes(slot)), more = <MoreTextures key={slot} slot={slot} now={ui.skin[slot]} busy={ui.dressing} pick={(id) => { setBad(false); void visit.wear(slot, id).then((ok) => setBad(!ok)); }} />; return !l.length ? more : <>
     <span className="v-cap">Texturas fotográficas</span>
-    <div className="v-skins">{l.map((s) => <button key={s.id} className={`${ui.skin[slot] === s.id ? "on" : ""} ${ui.dressing === s.id ? "wait" : ""}`} aria-pressed={ui.skin[slot] === s.id} title={`${s.nome} · ${s.de === "ph" ? "Poly Haven" : "ambientCG"}`} onClick={() => { setBad(false); void visit.wear(slot, ui.skin[slot] === s.id ? null : s.id).then((ok) => setBad(!ok)); }}><img src={sample(s)} alt="" loading="lazy" />{s.nome}</button>)}</div></>; };
-  const only = (slot: Slot, name: string) => <><div className="v-opts"><button className={ui.skin[slot] ? "" : "on"} aria-pressed={!ui.skin[slot]} onClick={() => void visit.wear(slot, null)}>{name}</button></div>{photos(slot) || <span className="v-cap">As texturas fotográficas não estão disponíveis nesta página.</span>}</>;
+    <div className="v-skins">{l.map((s) => <button key={s.id} className={`${ui.skin[slot] === s.id ? "on" : ""} ${ui.dressing === s.id ? "wait" : ""}`} aria-pressed={ui.skin[slot] === s.id} title={`${s.nome} · ${s.de === "ph" ? "Poly Haven" : "ambientCG"}`} onClick={() => { setBad(false); void visit.wear(slot, ui.skin[slot] === s.id ? null : s.id).then((ok) => setBad(!ok)); }}><img src={sample(s)} alt="" loading="lazy" />{s.nome}</button>)}</div>{more}</>; };
+  const only = (slot: Slot, name: string) => <><div className="v-opts"><button className={ui.skin[slot] ? "" : "on"} aria-pressed={!ui.skin[slot]} onClick={() => void visit.wear(slot, null)}>{name}</button></div>{photos(slot)}</>;
   return (
     <div className="v-pop v-paint">
       <div className="v-tabs many" role="tablist">{TABS.filter(([k]) => k !== "struct" || ui.technical).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
@@ -38,7 +39,7 @@ export default function FinishPanel({ visit, ui }: { visit: Visit; ui: VisitUi }
       {tab === "ground" && only("ground", "Gramado")}
       {tab === "more" && <><span className="v-cap">Balanço ao caminhar</span>
         <div className="v-opts"><button className={ui.sway ? "on" : ""} onClick={() => visit.balance(true)}>Ligado</button><button className={ui.sway ? "" : "on"} onClick={() => visit.balance(false)}>Desligado</button></div>
-        {list.length > 0 && <span className="v-cap">Texturas de Poly Haven e ambientCG, de uso livre (CC0).</span>}</>}
+        <span className="v-cap">Texturas de Poly Haven e AmbientCG, de uso livre (CC0).</span></>}
     </div>
   );
 }

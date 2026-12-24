@@ -19,7 +19,15 @@ function unpack<H extends { off: Off }>(raw: ArrayBuffer) {
 
 const picture = async (bytes: Uint8Array<ArrayBuffer>, srgb: boolean) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: "image/webp" }), { imageOrientation: "flipY", premultiplyAlpha: "none" })); t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.needsUpdate = true; return t; };
 /** One look: shape, pictures and skeleton. `make` gives a person of its own that shares all the rest. */
-export interface Look { geo: THREE.BufferGeometry; /** the same person in fewer triangles, for a distance */ far: THREE.BufferGeometry; mats: THREE.MeshStandardMaterial[]; bones: string[]; hip: number; make: () => { mesh: THREE.SkinnedMesh; bones: THREE.Bone[] }; dispose: () => void }
+export interface Look { geo: THREE.BufferGeometry; /** the same person in fewer triangles, for a distance */ far: THREE.BufferGeometry; mats: THREE.MeshStandardMaterial[]; bones: string[]; hip: number; make: () => { mesh: THREE.SkinnedMesh; bones: THREE.Bone[] }; /** the same clothes in another colour; 0 = as they are */ dress: (dye: number) => THREE.MeshStandardMaterial[]; dispose: () => void }
+/** Colours for clothes, of about the same lightness (linear). */
+export const DYES = [null, [0.62, 0.66, 0.74], [0.95, 0.78, 0.55], [0.72, 0.88, 0.55], [1.15, 0.5, 0.55], [0.4, 0.95, 0.95], [0.45, 0.62, 1.3]] as const;
+/** Only cloth takes the colour: hands, leather and other warm tones stay. */
+function dyed(m: THREE.MeshStandardMaterial, k: number): THREE.MeshStandardMaterial {
+  const c = m.clone(), d = DYES[k]!; c.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+  { vec3 q = diffuseColor.rgb; float l = dot(q, vec3(.2126, .7152, .0722)), cloth = 1. - smoothstep(1.18, 1.42, q.r / max(q.b, .004)); q = mix(q, vec3(${d.map((v) => v.toFixed(3)).join(",")}) * l * ${k === 1 ? "0.7" : "1.05"}, cloth * (.9 - .6 * smoothstep(.3, .65, l))); diffuseColor.rgb = q; }`); };
+  c.customProgramCacheKey = () => `dye${k}`; return c;
+}
 export async function lookOf(raw: ArrayBuffer): Promise<Look> {
   const { h, get } = unpack<Body>(raw);
   const mats = await Promise.all(h.mats.map(async (name, i) => {
@@ -31,7 +39,7 @@ export async function lookOf(raw: ArrayBuffer): Promise<Look> {
   const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(get<Float32Array>("pos"), 3)); geo.setAttribute("normal", new THREE.BufferAttribute(get<Int8Array>("nor"), 3, true)); geo.setAttribute("uv", new THREE.BufferAttribute(get<Float32Array>("uv"), 2));
   geo.setAttribute("skinIndex", new THREE.BufferAttribute(get<Uint8Array>("si"), 4)); geo.setAttribute("skinWeight", new THREE.BufferAttribute(get<Uint8Array>("sw"), 4, true)); geo.setIndex(new THREE.BufferAttribute(get<Uint16Array>("index"), 1)); for (const x of h.groups) geo.addGroup(...x);
   const inv = get<Float32Array>("inv");
-  const far = coarse(geo, 4.2);
+  const far = coarse(geo, 4.2), wear = new Map<number, THREE.MeshStandardMaterial[]>([[0, mats]]);
   return {
     geo, far, mats, bones: h.bones.map((b) => b.n), hip: h.bones[0]!.t[1]!,
     make: () => {
@@ -39,7 +47,8 @@ export async function lookOf(raw: ArrayBuffer): Promise<Look> {
       const mesh = new THREE.SkinnedMesh(geo, mats); mesh.add(bones[0]!); mesh.bind(new THREE.Skeleton(bones, bones.map((_, i) => new THREE.Matrix4().fromArray(inv, i * 16))), new THREE.Matrix4()); mesh.frustumCulled = false; mesh.receiveShadow = true;
       return { mesh, bones };
     },
-    dispose: () => { geo.dispose(); far.dispose(); for (const m of mats) { m.map?.dispose(); m.normalMap?.dispose(); m.dispose(); } },
+    dress: (k) => { let l = wear.get(k); if (!l) wear.set(k, (l = mats.map((m, i) => (h.mats[i] === "body" ? dyed(m, k) : m)))); return l; },
+    dispose: () => { geo.dispose(); far.dispose(); for (const [k, l] of wear) if (k) l.forEach((m, i) => m !== mats[i] && m.dispose()); for (const m of mats) { m.map?.dispose(); m.normalMap?.dispose(); m.dispose(); } },
   };
 }
 /** Points closer than `cell` go to one place and move with the same bones; triangles left without area are dropped. Pictures stay where they were. */
@@ -118,19 +127,27 @@ export class Avatar {
     this.root.position.copy(p); this.root.rotation.y = this.heading;
     if (!this.mixer || !this.acts) return false;
     const go = Math.min(1, this.v / 0.8), run = Math.max(0, Math.min(1, (this.v - 2.5) / 1)), { idle, walk, run: fast } = this.acts;
-    idle.setEffectiveWeight(1 - go); walk.setEffectiveWeight(go * (1 - run)); fast.setEffectiveWeight(go * run);
+    const seat = this.chair ? this.down * (1 - go) : 0; this.chair?.setEffectiveWeight(seat); this.body.position.y = this.rise * seat; idle.setEffectiveWeight((1 - go) * (1 - (this.chair ? this.down : 0))); walk.setEffectiveWeight(go * (1 - run)); fast.setEffectiveWeight(go * run);
     // Both gaits keep the same foot forward while they blend, at the pace of the ground covered.
     const cycle = walk.getClip().duration / (this.v / this.pace.walk || 1e-6) * (1 - run) + run * fast.getClip().duration / (this.v / this.pace.run || 1e-6), rate = go > 0.01 ? back / Math.max(0.35, cycle) : 0;
     walk.setEffectiveTimeScale(rate * walk.getClip().duration); fast.setEffectiveTimeScale(rate * fast.getClip().duration);
     this.mixer.update(dt);
-    const side = Math.max(-1, Math.min(1, wrap(yaw - this.heading))); this.look += (side * 0.75 - this.look) * (1 - Math.exp(-6 * dt)); // looks where the view points
+    const aside = wrap(yaw - this.heading), side = seat > 0.3 && Math.abs(aside) > 1.7 ? 0 : Math.max(-1, Math.min(1, aside)); this.look += (side * 0.75 - this.look) * (1 - Math.exp(-6 * dt)); // looks where the view points
     if (this.head) this.head.rotateX(this.look);
     return go > 0.01;
+  }
+  private chair: THREE.AnimationAction | null = null; private learning = ""; private down = 0; private rise = 0;
+  /** Taking a seat: `k` from standing (0) to seated (1), facing `yaw`, on a seat `height` above the floor. */
+  sit(k: number, yaw: number, height: number) { this.down = k; this.rise = Math.max(-0.05, Math.min(0.1, height - 0.46)); if (k > 0) { if (this.heading !== null) this.heading += Math.atan2(Math.sin(yaw - this.heading), Math.cos(yaw - this.heading)) * Math.min(1, k * 0.35); if (!this.chair && this.look_ && this.learning !== this.who) void this.learn(); } }
+  private async learn() {
+    const who = (this.learning = this.who), look = this.look_!, g = personOf(who).moves; try { const raw = await this.file(`npc_${g}.bin`); if (this.dead || this.who !== who || this.look_ !== look || !this.mixer) return; const c = movesOf(raw, look).get("sit"); if (!c) return; this.chair = this.mixer.clipAction(c.clip); this.chair.play(); this.chair.setEffectiveWeight(0); this.ready_(); } catch { this.learning = ""; } // it stays standing
   }
   /** Carried along by an escalator: that much of the way is not walked. */
   drift(d: THREE.Vector3) { this.at.x += d.x; this.at.z += d.z; }
   get ready() { return !!this.acts; }
   private look_: Look | null = null;
-  private strip() { const m = this.mesh; if (!m) return; this.mixer?.stopAllAction(); this.mixer = null; this.acts = null; this.head = null; this.mesh = null; m.removeFromParent(); m.skeleton.dispose(); this.look_?.dispose(); this.look_ = null; }
+  private strip() { const m = this.mesh; if (!m) return; this.mixer?.stopAllAction(); this.mixer = null; this.chair = null; this.learning = ""; this.acts = null; this.head = null; this.mesh = null; m.removeFromParent(); m.skeleton.dispose(); this.look_?.dispose(); this.look_ = null; }
+  /** How dark the round shadow under the feet is. */
+  contact(k: number) { (this.disc.material as THREE.MeshBasicMaterial).opacity = k; }
   dispose() { this.dead = true; this.strip(); this.disc.geometry.dispose(); const m = this.disc.material as THREE.MeshBasicMaterial; m.map?.dispose(); m.dispose(); this.root.removeFromParent(); }
 }

@@ -3,14 +3,15 @@ import * as THREE from "three";
 import type { PeopleFile } from "./avatar";
 import type { Ground } from "./ground";
 import type { World } from "./world";
+import type { Bed } from "./beds";
 
-export type ScreenKind = "tv" | "pc";
+export type ScreenKind = "tv" | "pc" | "vital";
 /** A flat screen found in a piece of furniture. `a` and `b` are its two faces: `n` leaves from `a`; the side people look at is worked out later. */
 export interface Screen { kind: ScreenKind; n: THREE.Vector3; a: THREE.Vector3; b: THREE.Vector3; w: number; h: number; /** which side the rest of the piece (keyboard, laptop base) is on; 0 = nothing tells */ lean: number; src: string }
 interface Piece { p: THREE.Vector3[]; i: ArrayLike<number> }
 
-/** What a name says: a television, a computer or neither. */
-export const screenKind = (n: string): ScreenKind | null => (/suporte|painel|rack|ponto|tomada|antena|cabo|c[âa]mera|cftv|arm[áa]rio|lumin/i.test(n) ? null : /\btv\b|televis|television/i.test(n) ? "tv" : /computador|notebook|laptop|\bdesktop\b|monitoramento|\bmonitor (pc|lcd|led|de v[íi]deo|\d)|\bcomputer\b|\bimac\b/i.test(n) ? "pc" : null);
+/** What a name says: a television, a computer, the monitor of a patient or none. */
+export const screenKind = (n: string): ScreenKind | null => (/monitor[^:]{0,12}\b(paciente|uti|multipar|card[íi]ac|sinais)|multipar[âa]m|patient monitor/i.test(n) && !/suporte|painel|r[ée]gua|ponto|tomada/i.test(n) ? "vital" : /suporte|painel|rack|ponto|tomada|antena|cabo|c[âa]mera|cftv|arm[áa]rio|lumin/i.test(n) ? null : /\btv\b|televis|television/i.test(n) ? "tv" : /computador|notebook|laptop|\bdesktop\b|monitoramento|\bmonitor (pc|lcd|led|de v[íi]deo|\d)|\bcomputer\b|\bimac\b/i.test(n) ? "pc" : null);
 
 const V = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
 interface Face { n: THREE.Vector3; d: number; area: number; c: THREE.Vector3; w: number; h: number }
@@ -20,7 +21,7 @@ export function readScreens(parts: Piece[], box: THREE.Box3, kind: ScreenKind, s
     const a = q.p[q.i[k]!]!, b = q.p[q.i[k + 1]!]!, c = q.p[q.i[k + 2]!]!, n = V.subVectors(b, a).cross(A.subVectors(c, a)), area = n.length() / 2; if (area < 2e-4) continue; n.normalize(); if (Math.abs(n.y) > 0.35) continue;
     const d = n.dot(a), key = `${Math.round(n.x * 20)},${Math.round(n.y * 20)},${Math.round(n.z * 20)},${Math.round(d * 200)}`; let e = m.get(key); if (!e) m.set(key, (e = { n: n.clone(), d, area: 0, pts: [] })); e.area += area; e.pts.push(a, b, c);
   }
-  const [w0, w1, r0, r1] = kind === "tv" ? [0.4, 4, 1.2, 2.7] : [0.22, 1.2, 1, 2.8], faces: Face[] = [];
+  const [w0, w1, r0, r1] = kind === "tv" ? [0.4, 4, 1.2, 2.7] : kind === "vital" ? [0.16, 0.8, 0.9, 2.2] : [0.22, 1.2, 1, 2.8], faces: Face[] = [];
   for (const e of m.values()) {
     const right = new THREE.Vector3().crossVectors(UP, e.n).normalize(), up = new THREE.Vector3().crossVectors(e.n, right); let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const p of e.pts) { const x = p.dot(right), y = p.dot(up); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     const w = x1 - x0, h = y1 - y0; if (w < w0 || w > w1 || w / h < r0 || w / h > r1 || e.area < w * h * 0.75) continue; // a frame, a side, a curved shell
@@ -30,8 +31,10 @@ export function readScreens(parts: Piece[], box: THREE.Box3, kind: ScreenKind, s
   for (const f of faces) {
     if (out.some((s) => Math.min(s.a.distanceTo(f.c), s.b.distanceTo(f.c)) < Math.max(0.2, s.w * 0.5))) continue; // part of one already found
     const same = (g: Face, s: number) => g.n.dot(f.n) * s > 0.97 && g.c.distanceTo(f.c) < 0.15 && g.area > f.area * 0.8, side = (s: number) => faces.filter((g) => same(g, s)).sort((x, y) => (Math.abs(x.area - y.area) > f.area * 0.03 ? y.area - x.area : s * (f.n.dot(y.c) - f.n.dot(x.c))))[0];
-    const a = side(1) ?? f, b = side(-1), key = keys.filter((k) => k.distanceTo(f.c) < 0.75).sort((x, y) => x.distanceTo(f.c) - y.distanceTo(f.c))[0], off = V.subVectors(key ?? mid, a.c).dot(f.n) + (b ? a.c.distanceTo(b.c) / 2 : 0);
-    out.push({ kind, n: f.n.clone(), a: a.c.clone(), b: (b ?? a).c.clone(), w: Math.min(a.w, b?.w ?? 9), h: Math.min(a.h, b?.h ?? 9), lean: kind === "pc" && Math.abs(off) > (key ? 0.04 : 0.02) ? Math.sign(off) : 0, src }); if (out.length > 5) break;
+    // The glass may stand in front of the plate that holds it.
+    const outer = (g: Face | undefined, s: number) => g && faces.filter((x) => x.n.dot(f.n) * s > 0.97 && x.area > g.area * 0.6 && x.c.distanceTo(g.c) < 0.12 && s * (f.n.dot(x.c) - f.n.dot(g.c)) > 0.001).sort((x, y) => s * (f.n.dot(y.c) - f.n.dot(x.c)))[0] || g;
+    const a = outer(side(1) ?? f, 1)!, b = outer(side(-1), -1), key = keys.filter((k) => k.distanceTo(f.c) < 0.75).sort((x, y) => x.distanceTo(f.c) - y.distanceTo(f.c))[0], off = V.subVectors(key ?? mid, a.c).dot(f.n) + (b ? a.c.distanceTo(b.c) / 2 : 0);
+    out.push({ kind, n: f.n.clone(), a: a.c.clone(), b: (b ?? a).c.clone(), w: Math.min(a.w, b?.w ?? 9), h: Math.min(a.h, b?.h ?? 9), lean: kind === "pc" && Math.abs(off) > (key ? 0.04 : 0.02) ? Math.sign(off) : kind === "vital" && Math.abs(off) > 0.015 ? -Math.sign(off) /* the case is behind the screen */ : 0, src }); if (out.length > 5) break;
   }
   return out;
 }
@@ -94,14 +97,32 @@ function drawing(g: G, t: number) {
   g.strokeStyle = "#4fc3f7"; g.lineWidth = 1.5; for (const [x, y, a] of [[290, 235, 0], [510, 235, 0], [360, 275, -1.57], [250, 275, -1.57]] as const) { g.beginPath(); g.arc(x, y, 35, a, a + 1.57); g.lineTo(x, y); g.stroke(); } g.strokeStyle = "#81c784"; for (const [x, y, w, h] of [[170, 160, 60, 44], [320, 160, 50, 60], [430, 165, 55, 40], [560, 160, 65, 50], [180, 330, 80, 50], [330, 330, 130, 40], [550, 330, 70, 55]] as const) g.strokeRect(x, y, w, h); [["DORMITÓRIO", 220, 232], ["BANHO", 345, 245], ["COZINHA", 457, 245], ["ESCRITÓRIO", 582, 240], ["SALA", 220, 310], ["ESTAR", 400, 312], ["VARANDA", 585, 312]].forEach(([s, x, y]) => text(g, String(s), Number(x), Number(y), 10.5, "#ffd54f", 600, "center"));
   g.strokeStyle = "#ef9a9a"; g.lineWidth = 1; wall(150, 432, 650, 432); text(g, "12,40", 400, 428, 11, "#ef9a9a", 500, "center"); g.restore(); const X = 400 + Math.sin(t * 0.9) * 170 + Math.sin(t * 2.1) * 30, Y = 270 + Math.cos(t * 0.7) * 95; g.strokeStyle = "#fff"; g.lineWidth = 1; g.beginPath(); g.moveTo(X - 26, Y); g.lineTo(X + 26, Y); g.moveTo(X, Y - 26); g.lineTo(X, Y + 26); g.stroke(); g.strokeRect(X - 4, Y - 4, 8, 8);
 }
-const DRAW = [budget, memo, chart, report, plan, drawing];
+const VITAL = KINDS, BEATS = [74, 88, 63], VW = 640, VH = 480;
+/** Heart: P, QRS and T of one beat, by its share of the time. */
+const ecg = (p: number) => { const b = (m: number, w: number, h: number) => h * Math.exp(-(((p - m) / w) ** 2)); return b(0.16, 0.03, 0.13) + b(0.275, 0.008, -0.12) + b(0.3, 0.011, 1) + b(0.327, 0.01, -0.24) + b(0.52, 0.045, 0.26); };
+const pulse = (p: number) => { const q = (p + 0.55) % 1; return q < 0.16 ? Math.sin((q / 0.16) * Math.PI * 0.5) : Math.exp(-(q - 0.16) * 3.4) + 0.16 * Math.exp(-(((q - 0.42) / 0.06) ** 2)); };
+/** Monitor beside a bed. Nobody in it: waiting, without readings. */
+function vital(g: G, t: number, v: number, on: boolean) {
+  const hr = BEATS[v]! + (on ? Math.round(Math.sin(t * 0.21 + v) * 2) : 0), sweep = 5, bps = BEATS[v]! / 60, X0 = 14, X1 = 452, rows: [string, string, number, (p: number, s: number) => number, string, string, string][] = [
+    ["ECG  II", "#3dfc6b", 1, (p) => ecg(p), "FC", String(hr), "bpm"], ["SpO₂", "#35d6ff", 1, (p) => pulse(p) * 0.8, "SpO₂", String(98 - v + (Math.sin(t * 0.13) > 0.7 ? 1 : 0)), "%"], ["PA", "#ff5a4f", 1, (p) => pulse(p + 0.04) * 0.85, "PA", ["118/76", "126/81", "112/70"][v]!, "mmHg"], ["RESP", "#ffd83d", 0, (_, s) => 0.45 + 0.4 * Math.sin(s * 2 * Math.PI * 0.27), "FR", String(16 + v), "rpm"]];
+  g.fillStyle = "#05080b"; g.fillRect(0, 0, VW, VH); g.fillStyle = "#14202b"; g.fillRect(0, 0, VW, 34); text(g, `LEITO ${String(v * 3 + 4).padStart(2, "0")}`, 14, 23, 17, "#dfe9f2", 600); text(g, on ? "ADULTO" : "EM ESPERA", 120, 23, 15, on ? "#8fa6b8" : "#ffd83d", 600); text(g, new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }), VW - 14, 23, 17, "#dfe9f2", 500, "right");
+  g.strokeStyle = "#0f1b24"; g.lineWidth = 1; g.beginPath(); for (let x = X0; x <= X1; x += 27.4) { g.moveTo(x, 40); g.lineTo(x, 430); } for (let y = 40; y <= 430; y += 26) { g.moveTo(X0, y); g.lineTo(X1, y); } g.stroke();
+  rows.forEach(([name, colour, beat, f, label, value, unit], i) => {
+    const y = 42 + i * 98, base = y + 82, h = i ? 58 : 66; text(g, name, X0 + 2, y + 13, 13, colour, 600); g.strokeStyle = colour; g.lineWidth = 2.6; g.lineJoin = "round";
+    if (!on) { g.globalAlpha = 0.45; g.setLineDash([10, 10]); g.beginPath(); g.moveTo(X0, base - 10); g.lineTo(X1, base - 10); g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
+    else { const now = (t / sweep) % 1, turn = Math.floor(t / sweep); g.beginPath(); let pen = false; for (let k = 0; k <= 438; k += 1.5) { const u = k / 438; if (u > now && u < now + 0.045) { pen = false; continue; } const s = (u <= now ? turn : turn - 1) * sweep + u * sweep, q = base - h * f((((s * bps) % 1) + 1) % 1, s) * (beat ? 1 : 0.9); if (pen) g.lineTo(X0 + k, q); else g.moveTo(X0 + k, q); pen = true; } g.stroke(); const s = turn * sweep + now * sweep; g.fillStyle = "#fff"; g.beginPath(); g.arc(X0 + now * 438, base - h * f((s * bps) % 1, s) * (beat ? 1 : 0.9), 3.4, 0, 7); g.fill(); }
+    g.fillStyle = "#0b1218"; g.fillRect(462, y, 166, 92); text(g, label, 472, y + 19, 15, colour, 600); text(g, unit, 620, y + 19, 12, colour, 400, "right"); text(g, on ? value : "– –", 545, y + (i === 2 ? 66 : 74), i === 2 ? 38 : 56, on ? colour : "#5b6b78", 700, "center"); if (on && !i && (t * bps) % 1 > 0.28 && (t * bps) % 1 < 0.45) { g.fillStyle = colour; g.beginPath(); g.arc(512, y + 14, 5, 0, 7); g.fill(); }
+  });
+  g.fillStyle = "#14202b"; g.fillRect(0, 440, VW, 40); if (on) { text(g, "TEMP", 14, 466, 14, "#c9a6ff", 600); text(g, `${(36.4 + v * 0.2).toFixed(1).replace(".", ",")} °C`, 62, 467, 19, "#c9a6ff", 600); text(g, "Alarmes ativos", VW - 14, 466, 14, "#8fa6b8", 500, "right"); } else text(g, "SEM PACIENTE CONECTADO", VW / 2, 466, 17, "#ffd83d", 600, "center");
+}
+const DRAW: ((g: G, t: number) => void)[] = [budget, memo, chart, report, plan, drawing, ...BEATS.map((_, v) => (g: G, t: number) => vital(g, t, v, true))], WAIT: ((g: G, t: number) => void)[] = [...DRAW.slice(0, KINDS), ...BEATS.map((_, v) => (g: G, t: number) => vital(g, t, v, false))], size = (k: number): [number, number] => (k < VITAL ? [W, H] : [VW, VH]);
 
 /** Card shown while the programme arrives, or where it cannot be played. */
 function card(g: G) {
   const q = g.createLinearGradient(0, 0, 640, 360); q.addColorStop(0, "#e0523d"); q.addColorStop(1, "#f58d3c"); g.fillStyle = q; g.fillRect(0, 0, 640, 360); g.fillStyle = "#ffb71c"; g.beginPath(); g.arc(320, 165, 62, Math.PI, 0); g.fill(); g.strokeStyle = "#ffb71c"; g.lineWidth = 12; g.lineCap = "round"; for (let k = 1; k < 6; k++) { const a = Math.PI + (k * Math.PI) / 6; g.beginPath(); g.moveTo(320 + Math.cos(a) * 80, 165 + Math.sin(a) * 80); g.lineTo(320 + Math.cos(a) * 100, 165 + Math.sin(a) * 100); g.stroke(); } text(g, "TARDE DE SOL", 320, 245, 60, "#fff", 800, "center"); text(g, "JÁ VOLTAMOS", 320, 290, 24, "#fff", 600, "center");
 }
 
-interface Shown { s: Screen; mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; c: THREE.Vector3; n: THREE.Vector3; look: number; d: number; seen: number; busy: boolean }
+interface Shown { s: Screen; mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; c: THREE.Vector3; n: THREE.Vector3; look: number; d: number; seen: number; busy: boolean; /** the one this monitor is for */ bed: Bed | null }
 export class Screens {
   readonly root = new THREE.Group();
   private readonly list: Shown[] = []; private readonly still: (THREE.MeshBasicMaterial | undefined)[] = []; private readonly live: ({ m: THREE.MeshBasicMaterial; g: G; t: number; at: number } | undefined)[] = []; private readonly tv: THREE.MeshBasicMaterial;
@@ -109,15 +130,16 @@ export class Screens {
   constructor(world: World, private readonly ground: Ground, private readonly file: PeopleFile, private readonly changed: () => void) {
     this.tv = this.material(640, 360, card).m; const used = new Map<string, number>();
     for (const s of world.screens) {
-      const k = this.side(s, world); if (!k) continue; const n = s.n.clone().multiplyScalar(k), c = (k > 0 ? s.a : s.b).clone().addScaledVector(n, 0.005), w = s.w * 0.965, h = s.h * 0.945, geo = new THREE.PlaneGeometry(w, h), uv = geo.getAttribute("uv"), want = s.kind === "tv" ? 16 / 9 : W / H, r = w / h, kx = Math.min(1, r / want), ky = Math.min(1, want / r);
+      const k = this.side(s, world); if (!k) continue; const n = s.n.clone().multiplyScalar(k), c = (k > 0 ? s.a : s.b).clone().addScaledVector(n, 0.005), w = s.w * 0.965, h = s.h * 0.945, geo = new THREE.PlaneGeometry(w, h), uv = geo.getAttribute("uv"), want = 16 / 9, r = w / h, kx = Math.min(1, r / want), ky = Math.min(1, want / r);
       if (s.kind === "tv") for (let i = 0; i < 4; i++) uv.setXY(i, 0.5 + (uv.getX(i) - 0.5) * kx, 0.5 + (uv.getY(i) - 0.5) * ky); // the picture fills the screen without stretching
-      const spot = `${Math.round(c.x / 6)},${Math.round(c.y / 3)},${Math.round(c.z / 6)}`, look = s.kind === "tv" ? 0 : ((used.get(spot) ?? Math.floor(seedless(c.x + c.z * 3.1) * KINDS)) + 1) % KINDS; used.set(spot, look);
-      const mesh = new THREE.Mesh(geo, this.tv); mesh.position.copy(c); mesh.lookAt(A.copy(c).add(n)); mesh.visible = false; mesh.userData["noAO"] = true; this.root.add(mesh); this.list.push({ s, mesh, c, n, look, d: 1e9, seen: 0, busy: false });
+      let bed: Bed | null = null, near = 3.6; if (s.kind === "vital") for (const b of world.beds) { const v = B.subVectors(b.p, c).setY(0), l = v.length() + (v.dot(n) < 0 ? 1.2 : 0); if (Math.abs(b.p.y + 1.1 - c.y) < 1.7 && l < near) { near = l; bed = b; } }
+      const spot = `${Math.round(c.x / 6)},${Math.round(c.y / 3)},${Math.round(c.z / 6)}`, look = s.kind === "tv" ? 0 : s.kind === "vital" ? VITAL + Math.floor(seedless(c.x * 1.7 + c.z) * 3) : ((used.get(spot) ?? Math.floor(seedless(c.x + c.z * 3.1) * KINDS)) + 1) % KINDS; used.set(spot, look);
+      const mesh = new THREE.Mesh(geo, this.tv); mesh.position.copy(c); mesh.lookAt(A.copy(c).add(n)); mesh.visible = false; mesh.userData["noAO"] = true; this.root.add(mesh); this.list.push({ s, mesh, c, n, look, d: 1e9, seen: 0, busy: false, bed });
     }
   }
   /** The side people look at: +1, the one `n` points to; −1, the other. */
   private side(s: Screen, w: World) {
-    if (s.lean) return s.lean; const g = this.ground, room = (k: number) => { const n = V.copy(s.n).multiplyScalar(k), o = A.copy(k > 0 ? s.a : s.b).addScaledVector(n, 0.03); return g.cast(o, n, 6)?.distance ?? 6; }, a = room(1), b = room(-1); if (Math.max(a, b) < 0.3) return 0; // closed in
+    if (s.lean) return s.lean; if (s.kind === "vital") { let v = 0, best = 3.6; for (const b of w.beds) { B.subVectors(b.p, s.a).setY(0); const l = B.length(); if (l < best && Math.abs(b.p.y + 1.1 - s.a.y) < 1.7) { best = l; v = Math.sign(B.dot(s.n)); } } if (v) return v; } const g = this.ground, room = (k: number) => { const n = V.copy(s.n).multiplyScalar(k), o = A.copy(k > 0 ? s.a : s.b).addScaledVector(n, 0.03); return g.cast(o, n, 6)?.distance ?? 6; }, a = room(1), b = room(-1); if (Math.max(a, b) < 0.3) return 0; // closed in
     if (Math.min(a, b) > (s.kind === "tv" ? 0.6 : 0.35)) { let sum = 0; for (const q of w.seats) { if (q.kind !== "seat" || Math.abs(q.p.y - s.a.y) > 2.2) continue; B.subVectors(q.p, s.a).setY(0); const l = B.length(); if (l < (s.kind === "tv" ? 8 : 1.6) && l > 0.1) sum += (B.dot(s.n) / l) / (0.5 + l); } if (Math.abs(sum) > 0.05) return Math.sign(sum); }
     return a >= b ? 1 : -1;
   }
@@ -131,14 +153,14 @@ export class Screens {
     } catch { if (this.dead) return; this.bad = true; setTimeout(() => { this.asked = this.bad = false; }, 60000); } // the card stays, and it is tried again
   }
   /** Returns whether something on a screen in sight changed. `exposure`: screens give their own light, whatever the room is like. */
-  tick(dt: number, camera: THREE.Camera, view: THREE.Frustum, exposure: number, hide: boolean, high: boolean, sitting: () => { p: THREE.Vector3 }[]): boolean {
+  tick(dt: number, camera: THREE.Camera, view: THREE.Frustum, exposure: number, hide: boolean, high: boolean, sitting: () => { p: THREE.Vector3 }[], taken: () => Bed[]): boolean {
     this.root.visible = !hide; if (hide) { this.film?.pause(); return false; }
     const eye = camera.position; let news = false; this.clock -= dt;
     if (this.clock <= 0) { // who is near, and who sits in front
-      this.clock = 0.25; const at = sitting();
+      this.clock = 0.25; const at = sitting(), ill = taken();
       for (const x of this.list) {
         x.d = x.c.distanceTo(eye); const tv = x.s.kind === "tv", near = x.d < (high ? 14 : tv ? TV_FAR : PC_FAR); if (x.mesh.visible !== near) { x.mesh.visible = near; news = true; } if (!near) continue;
-        if (!tv) { const busy = at.some((h) => { B.subVectors(h.p, x.c).setY(0); const l = B.length(); return l < 1.35 && Math.abs(h.p.y - x.c.y) < 1.6 && B.dot(x.n) > l * 0.55; }), m = busy ? this.moving(x.look) : (this.still[x.look] ??= this.material(W, H, (g) => DRAW[x.look]!(g, START)).m); x.busy = busy; if (x.mesh.material !== m) { x.mesh.material = m; news = true; } }
+        if (!tv) { const busy = x.s.kind === "vital" ? !!x.bed && ill.includes(x.bed) : at.some((h) => { B.subVectors(h.p, x.c).setY(0); const l = B.length(); return l < 1.35 && Math.abs(h.p.y - x.c.y) < 1.6 && B.dot(x.n) > l * 0.55; }), m = busy ? this.moving(x.look) : (this.still[x.look] ??= this.material(...size(x.look), (g) => WAIT[x.look]!(g, START)).m); x.busy = busy; if (x.mesh.material !== m) { x.mesh.material = m; news = true; } }
       }
     }
     // In sight: in front of the eyes, seen from its good side and with nothing between.
@@ -148,11 +170,11 @@ export class Screens {
     const on = sight.some((x) => x.s.kind === "tv" && x.seen > 0); if (!this.asked && this.list.some((x) => x.s.kind === "tv" && x.mesh.visible)) void this.load();
     if (this.film) { const v = this.film; if (on && v.paused && !this.bad) v.play().catch(() => { this.bad = true; setTimeout(() => { this.bad = false; }, 4000); }); else if (!on && !v.paused) v.pause(); const f = Math.floor(v.currentTime * 15); if (on && f !== this.frame && v.readyState > 1 && !v.seeking && !v.paused) { if (this.reel && this.frame) { this.tv.map?.dispose(); this.tv.map = this.reel; this.tv.needsUpdate = true; this.reel = null; } this.frame = f; if (!this.reel) this.tv.map!.needsUpdate = true; news = true; } }
     // One computer picture at a time, a dozen a second between all of them.
-    this.next -= dt; const now = new Set(sight.filter((x) => x.s.kind === "pc" && x.seen > 0).map((x) => x.look)); for (const k of now) this.live[k]!.t += dt;
-    if (this.next <= 0 && now.size) { this.next = 0.085; const k = [...now].sort((a, b) => this.live[a]!.at - this.live[b]!.at)[0]!, l = this.live[k]!; l.at = ++this.turn; DRAW[k]!(l.g, l.t); l.m.map!.needsUpdate = true; news = true; }
+    this.next -= dt; const now = new Set(sight.filter((x) => x.s.kind !== "tv" && x.seen > 0).map((x) => x.look)); for (const k of now) this.live[k]!.t += dt;
+    if (this.next <= 0 && now.size) { this.next = 0.07; const k = [...now].sort((a, b) => this.live[a]!.at - this.live[b]!.at)[0]!, l = this.live[k]!; l.at = ++this.turn; DRAW[k]!(l.g, l.t); l.m.map!.needsUpdate = true; news = true; }
     return news;
   }
-  private moving(k: number) { return (this.live[k] ??= { ...this.material(W, H, (g) => DRAW[k]!(g, START)), t: START, at: 0 }).m; }
-  get tally() { return { tv: this.list.filter((x) => x.s.kind === "tv").length, pc: this.list.filter((x) => x.s.kind === "pc").length, near: this.list.filter((x) => x.mesh.visible).length, busy: this.list.filter((x) => x.mesh.visible && x.busy).length, film: this.film ? this.film.currentTime : this.bad ? "bad" : null }; }
+  private moving(k: number) { return (this.live[k] ??= { ...this.material(...size(k), (g) => DRAW[k]!(g, START)), t: START, at: 0 }).m; }
+  get tally() { return { vital: this.list.filter((x) => x.s.kind === "vital").length, withBed: this.list.filter((x) => x.bed).length, alive: this.list.filter((x) => x.bed && x.busy).length, tv: this.list.filter((x) => x.s.kind === "tv").length, pc: this.list.filter((x) => x.s.kind === "pc").length, near: this.list.filter((x) => x.mesh.visible).length, busy: this.list.filter((x) => x.mesh.visible && x.busy).length, film: this.film ? this.film.currentTime : this.bad ? "bad" : null }; }
   dispose() { this.dead = true; this.film?.pause(); this.reel?.dispose(); if (this.film) this.film.src = ""; if (this.url) URL.revokeObjectURL(this.url); for (const x of this.list) x.mesh.geometry.dispose(); for (const m of [this.tv, ...this.still, ...this.live.map((l) => l?.m)]) { m?.map?.dispose(); m?.dispose(); } this.root.removeFromParent(); }
 }

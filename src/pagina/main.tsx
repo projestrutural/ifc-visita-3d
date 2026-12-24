@@ -5,6 +5,7 @@ import VisitBar, { type Adding } from "@app/VisitBar";
 import { defaultFilters, excludedIds, type ElementMeta } from "@app/lib/ifc-categories";
 import type { Visit, VisitUi } from "@app/lib/visit/visit";
 import type { IfcHints } from "@app/lib/visit/door-hints";
+import { isBed } from "@app/lib/visit/beds";
 import { screenKind } from "@app/lib/visit/screens";
 import { disciplineOf, visitShows, type Layer } from "@app/lib/visit/finishes";
 import { adrift, matched, overlap, shift, standing, type Standing } from "@app/lib/visit/align";
@@ -107,7 +108,7 @@ function App() {
   // Models that become ready with the visit open join it, one at a time; one that is out of place waits for an answer.
   const inside = useRef(new Set<string>()), joining = useRef(false), [join, setJoin] = useState<{ text: string; until?: number } | null>(null), [kept, setKept] = useState<string[]>([]);
   const waiting = visiting && ui?.phase === "ready" ? items.find((x) => x.meta && x.stand && !x.empty && !x.skip && !inside.current.has(x.id)) : undefined, asks = waiting?.note && !kept.includes(waiting.id) ? waiting : undefined;
-  const forVisit = (x: Item) => { const f = x.from?.filters ?? defaultFilters(x.meta!).filters; viewer.current!.setVisible(x.id, true); const types = f.types.filter((t) => !visitShows(t, x.layer!)); x.off = excludedIds(x.meta!, { ...f, types }); if (types.includes("IFCBUILDINGELEMENTPROXY")) { const tv = x.meta!.filter((m) => m.type === "IFCBUILDINGELEMENTPROXY" && screenKind(`${m.name ?? ""} ${m.family}`)); if (tv.length) { const off = excludedIds(x.meta!, { ...f, types: types.filter((t) => t !== "IFCBUILDINGELEMENTPROXY") }); x.off = new Set(x.off); for (const m of tv) if (!off.has(m.id)) x.off.delete(m.id); } } /* televisions drawn as generic elements are shown */ return { id: x.id, meta: x.meta!, layer: x.layer, off: x.off, hints: x.hints?.doors }; };
+  const forVisit = (x: Item) => { const f = x.from?.filters ?? defaultFilters(x.meta!).filters; viewer.current!.setVisible(x.id, true); const types = f.types.filter((t) => !visitShows(t, x.layer!)); x.off = excludedIds(x.meta!, { ...f, types }); if (types.includes("IFCBUILDINGELEMENTPROXY")) { const tv = x.meta!.filter((m) => m.type === "IFCBUILDINGELEMENTPROXY" && (screenKind(`${m.name ?? ""} ${m.family}`) || isBed(`${m.name ?? ""} ${m.family}`))); if (tv.length) { const off = excludedIds(x.meta!, { ...f, types: types.filter((t) => t !== "IFCBUILDINGELEMENTPROXY") }); x.off = new Set(x.off); for (const m of tv) if (!off.has(m.id)) x.off.delete(m.id); } } /* televisions drawn as generic elements are shown */ return { id: x.id, meta: x.meta!, layer: x.layer, off: x.off, hints: x.hints?.doors }; };
   useEffect(() => {
     if (!waiting || asks || joining.current) return;
     joining.current = true; inside.current.add(waiting.id); const x = waiting, say = (text: string) => setJoin({ text });
@@ -148,7 +149,7 @@ function App() {
   const onOff = (x: Item, on: boolean) => { viewer.current!.setVisible(x.id, on); patch(x.id, { skip: !on }); viewer.current!.fit(); };
   const goBack = async () => { await marks.flush(); try { if (window.opener && !window.opener.closed) { window.opener.focus(); window.close(); } } catch { /* the other tab moved on */ } setTimeout(() => { if (!window.closed) location.assign(tour!.back); }, 250); };
   const pick = (l: FileList | null) => { if (l?.length) add([...l].map((f) => ({ name: f.name, size: f.size, data: () => f.arrayBuffer() }))); };
-  const sample = async () => { try { const n = ["arquitetura", "estrutura", "instalacoes"], b = await Promise.all(n.map((x) => bytesOf(`exemplo/${x}.txt`))); add(n.map((x, i) => ({ name: `exemplo_${x}.ifc`, size: b[i]!.byteLength, data: async () => b[i]!.slice(0) }))); } catch (e) { setError(String(e)); } };
+  const sample = async () => { try { const n = ["arquitetura", "estrutura", "eletrica", "hidraulica"], b = await Promise.all(n.map((x) => bytesOf(`exemplo/${x}.txt`))); add(n.map((x, i) => ({ name: `exemplo_${x}.ifc`, size: b[i]!.byteLength, data: async () => b[i]!.slice(0) }))); } catch (e) { setError(String(e)); } };
 
   const queued = visiting ? items.find((x) => !x.meta && x.status) : undefined;
   const adding: Adding = { pick: (l) => pick(l), models: items.map((x) => ({ id: x.id, name: x.name, info: x.empty ? "Sem elementos 3D" : x.meta ? LAYERS[x.layer!] + (inside.current.has(x.id) ? "" : " · fora da visita") : x.status, fixed: inside.current.has(x.id) && inside.current.size < 2 })), remove: (id) => { const x = all.current.find((y) => y.id === id); if (x) void drop(x); }, status: join?.text ?? (queued ? `${queued.name}: ${queued.status.toLowerCase()}${queued.pct != null ? ` ${queued.pct}%` : queued.bad ? "" : "…"}` : error || null),
