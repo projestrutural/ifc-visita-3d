@@ -56,13 +56,15 @@ export class Crowd {
   private me = -1;
   as(id: string) {
     const k = PEOPLE.findIndex((p) => p.id === id); if (k === this.me) return; this.me = k; if (this.amount === "none") return;
-    const change = () => { for (const h of this.people) if (this.barredLook(h.who)) { const w = this.pickLook(); if (this.barredLook(w)) continue; if (h.body) { h.body.busy = null; h.body.root.visible = false; h.body = null; } h.who = w; } this.changed(); };
+    const change = () => { for (const h of this.people) if (this.barredLook(h.who)) { const w = this.pickLook(h.place ?? h.goal); if (this.barredLook(w)) continue; if (h.body) { h.body.busy = null; h.body.root.visible = false; h.body = null; } h.who = w; } this.changed(); };
     change(); void this.load(this.amount).then(() => { if (!this.dead) change(); }).catch(() => undefined);
   }
+  /** Uniforms sit at a desk or in a chair of its own; rows and groups of chairs are for the public. */
+  private suits(w: number, x: Place | null) { return !PEOPLE[w]!.job || !x || x.kind !== "seat" || (x.room.length < 4 && !x.mates.some((m) => m.p.distanceTo(x.p) < 0.95)); }
   private barredLook(w: number) { return w === this.me && !PEOPLE[w]!.job; }
   /** The least seen so far; the ones dressed for a job may come up twice as often. */
-  private pickLook() {
-    const all = this.cast.filter((w) => this.looks.has(w)), have = all.filter((w) => !this.barredLook(w)), l = have.length ? have : all, n = new Map(l.map((w) => [w, (this.people.filter((h) => h.who === w).length + Math.random()) / (PEOPLE[w]!.job ? 2 : 1)]));
+  private pickLook(at: Place | null = null) {
+    const some = this.cast.filter((w) => this.looks.has(w)), fit = some.filter((w) => this.suits(w, at)), all = fit.length ? fit : some, have = all.filter((w) => !this.barredLook(w)), l = have.length ? have : all, n = new Map(l.map((w) => [w, (this.people.filter((h) => h.who === w && !(h.place ?? h.goal) === !at).length + Math.random() + (at?.mates.some((m) => m.by?.who === w) ? 2 : 0) /* no twins side by side */) / (PEOPLE[w]!.job ? 2 : 1)]));
     return l.sort((a, b) => n.get(a)! - n.get(b)!)[0]!;
   }
   private free(h: Human) { if (h.body) { h.body.busy = null; h.body.root.visible = false; h.body = null; } if (h.place) h.place.by = null; if (h.goal) h.goal.by = null; h.place = h.goal = null; if (h.mate) h.mate.mate = null; h.mate = null; }
@@ -133,7 +135,7 @@ export class Crowd {
       const h = this.human();
       if (sat < chairs && (first.length || desks.length || others.length)) {
         const mate = this.people.length && Math.random() < 0.5 ? any(this.people).place?.mates.find((m) => !m.by) : undefined, x = first.pop() ?? mate ?? (desks.length && (Math.random() < 0.6 || !others.length) ? desks.pop()! : others.pop() ?? desks.pop()!);
-        if (!x || x.by || seen(x.p)) continue; x.by = h; h.place = x; h.p.copy(x.p); h.yaw = x.yaw; h.seated = true; sat++; this.rest(h); h.left *= Math.random(); this.people.push(h); continue;
+        if (!x || x.by || seen(x.p)) continue; h.who = this.pickLook(x); x.by = h; h.place = x; h.p.copy(x.p); h.yaw = x.yaw; h.seated = true; sat++; this.rest(h); h.left *= Math.random(); this.people.push(h); continue;
       }
       const c = plan.cells[any(this.open)]!; h.p.set(c.x, c.y, c.z); if (seen(h.p) || this.people.some((q) => q.p.distanceTo(h.p) < 0.8)) continue; h.left = rand(0, 6); h.clip = any<Clip>(["wait", "phone", "idle"]); this.people.push(h);
       if (this.people.length < want && Math.random() < 0.4) { const o = this.human(), a = Math.random() * 6.28; o.p.set(c.x + Math.cos(a) * 0.95, c.y, c.z + Math.sin(a) * 0.95); if (plan.square(o.p.x, o.p.z, 0.3) >= 0 && !seen(o.p)) { this.people.push(o); this.chat(h, o); } }
@@ -178,7 +180,7 @@ export class Crowd {
   }
   private decide(h: Human) {
     if (h.place) { this.leave(h); return; }
-    const plan = this.plan!, r = Math.random(), idle = (k: Place["kind"], far: number) => this.places.filter((x) => x.kind === k && !x.by && Math.hypot(x.p.x - h.p.x, x.p.z - h.p.z) < far);
+    const plan = this.plan!, r = Math.random(), idle = (k: Place["kind"], far: number) => this.places.filter((x) => x.kind === k && !x.by && this.suits(h.who, x) && Math.hypot(x.p.x - h.p.x, x.p.z - h.p.z) < far);
     if (this.queue <= 0) { h.left = rand(0.2, 1); return; } this.queue--; // one way at a time is worked out
     const kind = r < 0.28 ? "desk" : r < 0.62 ? "seat" : r < 0.7 ? "basin" : null; let l = kind ? idle(kind, 24) : [];
     if (kind && kind !== "basin") { const A = AMOUNTS[this.amount], lack = l.filter((x) => x.room.length >= GATHER && x.room.filter((q) => q.by).length < x.room.length * A.full); if (lack.length && Math.random() < 0.75) l = lack; else if (!l.length) l = idle(kind === "desk" ? "seat" : "desk", 24); }
@@ -300,6 +302,8 @@ export class Crowd {
   /** Someone in the way of a step of the visitor. */
   blocks(p: THREE.Vector3, dx: number, dz: number): boolean { return this.root.visible && this.people.some((h) => { if (!h.body || Math.abs(h.p.y - p.y) > 1) return false; const x = h.p.x - p.x, z = h.p.z - p.z, d = Math.hypot(x, z); return d < 0.5 && x * dx + z * dz > 0; }); }
   /** For the tests. */
+  /** Those already in their chairs. */
+  sitting() { return this.people.filter((h) => h.place && h.seated && !h.slide); }
   get tally() { const n: Record<string, number> = {}; for (const h of this.people) { const k = h.ride ? `ride-${h.ride.step}` : h.path ? "walk" : h.clip; n[k] = (n[k] ?? 0) + 1; } return { people: this.people.length, bodies: this.people.filter((h) => h.body?.root.visible).length, does: n, places: this.places.reduce<Record<string, number>>((a, p) => ((a[p.kind] = (a[p.kind] ?? 0) + 1), a), {}) }; }
   dispose() { this.dead = true; this.empty(); for (const b of this.bodies) { b.mixer.stopAllAction(); b.mesh.skeleton.dispose(); } for (const l of this.looks.values()) l.dispose(); this.disc.geometry.dispose(); const m = this.disc.material as THREE.MeshBasicMaterial; m.map?.dispose(); m.dispose(); this.root.removeFromParent(); }
 }

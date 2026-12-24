@@ -12,12 +12,13 @@ import { Orbit, type OrbitUi } from "./orbit";
 import { skins, weave, type Slot } from "./textures";
 import { City, saveCityKey, type CityMode, type CityPlace } from "./city";
 import { buildWorld, masses, terrain, type Block, type Door, type Mass, type VisitSource, type World } from "./world";
-import { Avatar, type PeopleFile } from "./avatar";
+import { Avatar, fromSite, type PeopleFile } from "./avatar";
 import { personOf } from "./people";
 import { Crowd, type Amount } from "./crowd";
 import { EYE, Ground, type Plan } from "./ground";
 import { assignWays } from "./escalators";
 import { Mirror, teachSpot } from "./mirror";
+import { Screens } from "./screens";
 import { Notes, type Pen } from "./notes";
 import { Cabin, findLifts, plain, type Lift, type LiftStop } from "./lifts";
 import { daylight, northVector, sunAt, sunVector, today, type SunPlace } from "./solar";
@@ -173,7 +174,7 @@ export class Visit {
     const bare = !w.doors.length && n.doors.length > 0, deep = bare || n.blocks.some((b) => b.kind === "site" || ((b.kind === "floor" || b.kind === "concrete") && b.box.min.y < w.groundY - (b.kind === "floor" ? 1.5 : 0.3)));
     w.blocks.push(...n.blocks); w.doors.push(...n.doors); w.belts.push(...n.belts); assignWays(w.belts); w.box.union(n.box); w.root.add(n.root);
     if (n.blocks.some((b) => b.kind === "wall")) w.archBox.union(n.archBox);
-    w.triangles += n.triangles; w.original += n.original; w.dropped += n.dropped; w.cut += n.cut; w.roofs += n.roofs; w.fixedNames.push(...n.fixedNames); w.seats.push(...n.seats); w.computers.push(...n.computers); w.care += n.care;
+    w.triangles += n.triangles; w.original += n.original; w.dropped += n.dropped; w.cut += n.cut; w.roofs += n.roofs; w.fixedNames.push(...n.fixedNames); w.seats.push(...n.seats); w.computers.push(...n.computers); w.screens.push(...n.screens); w.care += n.care;
     for (const k of Object.keys(n.doorKinds) as (keyof typeof n.doorKinds)[]) w.doorKinds[k] += n.doorKinds[k];
     for (const [k, v] of Object.entries(n.byKind) as [Kind, number][]) w.byKind[k] = (w.byKind[k] ?? 0) + v;
     if (bare) { w.storeys.splice(0, w.storeys.length, ...n.storeys); w.groundY = n.groundY; } else for (const s of n.storeys) if (!s.roof && w.storeys.every((t) => Math.abs(t.y - s.y) > 1)) w.storeys.push(s);
@@ -193,7 +194,7 @@ export class Visit {
     for (const b of out) { b.mesh.removeFromParent(); b.geometry.dispose(); }
     for (const d of away) for (const l of d.leaves) { l.group.traverse((x) => (x as THREE.Mesh).geometry?.dispose()); l.group.removeFromParent(); }
     const stay = w.blocks.filter((b) => !out.has(b)), doors = w.doors.filter((d) => d.src !== id); w.blocks.splice(0, w.blocks.length, ...stay); w.doors.splice(0, w.doors.length, ...doors); for (const e of w.belts) if (e.src === id) e.dispose(); w.belts = w.belts.filter((e) => e.src !== id); assignWays(w.belts); this.lent.length = this.veiled.length = 0;
-    w.seats = w.seats.filter((x) => x.src !== id); w.computers = w.computers.filter((x) => x.src !== id);
+    w.seats = w.seats.filter((x) => x.src !== id); w.computers = w.computers.filter((x) => x.src !== id); w.screens = w.screens.filter((x) => x.src !== id);
     w.box.makeEmpty(); w.archBox.makeEmpty(); w.triangles = 0; for (const k of Object.keys(w.byKind) as Kind[]) delete w.byKind[k];
     for (const b of stay) { w.box.union(b.box); if (b.kind === "wall") w.archBox.union(b.box); const n = (b.geometry.index?.count ?? 0) / 3; w.triangles += n; w.byKind[b.kind] = (w.byKind[b.kind] ?? 0) + n; }
     if (w.archBox.isEmpty()) w.archBox.copy(w.box);
@@ -225,8 +226,11 @@ export class Visit {
     for (const d of [Math.max(2, size * 1.6), 1.5, 4, 7]) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d; for (const from of [c.y + 0.6, c.y - 1.2]) { const y = g.height(x, from, z, 3.2); if (y === null) continue; if (!g.free(x, y, z)) continue; at.set(x, y + EYE, z); const near = -Math.abs(d - Math.max(2, size * 1.6)) - Math.abs(at.y - c.y) * 0.4 + (g.sees(at, c.clone().lerp(at, 0.04)) ? 20 : 0); if (near > score) { score = near; best = new THREE.Vector3(x, y, z); } } }
     if (!best) return; const dx = c.x - best.x, dz = c.z - best.z; this.stand(best, Math.atan2(-dx, -dz), Math.atan2(c.y - best.y - EYE, Math.hypot(dx, dz))); this.set({ mode: "walk" });
   }
-  /** Mirrors of the building, if there are any. */
-  private glaze() { this.mirror?.dispose(); this.mirror = null; if (!this.world!.blocks.some((b) => b.kind === "mirror")) return; teachSpot(); this.mirror = new Mirror(this.o.renderer, this.scene, this.world!, this.ground!, this.best === 1); if (!this.mirror.any) { this.mirror.dispose(); this.mirror = null; } }
+  /** Screens and mirrors of the building, if there are any. */
+  private screens: Screens | null = null;
+  private glaze() {
+    this.screens?.dispose(); this.screens = null; if (this.world!.screens.length) { this.screens = new Screens(this.world!, this.ground!, this.o.people ?? fromSite, () => { this.dirty = 3; }); this.scene.add(this.screens.root); }
+    this.mirror?.dispose(); this.mirror = null; if (!this.world!.blocks.some((b) => b.kind === "mirror")) return; teachSpot(); this.mirror = new Mirror(this.o.renderer, this.scene, this.world!, this.ground!, this.best === 1); if (!this.mirror.any) { this.mirror.dispose(); this.mirror = null; } }
   private isTechnical(w: World) { return w.blocks.some((b) => b.kind === "concrete" || b.kind === "steel" || b.kind === "mep"); }
   private veil(l: Block[]) { for (const b of l) { const m = this.fin.veil.get(b.kind); if (!m || b.barrier) continue; const mesh = new THREE.Mesh(b.geometry, m); mesh.visible = false; mesh.matrixAutoUpdate = false; mesh.renderOrder = 2; this.scene.add(mesh); this.veils.push({ mesh, box: b.box }); } }
 
@@ -855,7 +859,7 @@ export class Visit {
     if (this.remote) this.track(dt); else if (this.orbit) this.circle(dt); else if (this.flight) this.fly(dt); else if (this.hop) this.hopping(dt); else if (this.ride) { this.turnEyes(dt); this.riding(dt); this.place(dt); } else { this.turnEyes(dt); if (this.tour) this.walkTour(dt); else if (this.move) this.glide(dt); else { this.walk(dt); this.carried(dt); } this.place(dt); }
     this.camera.updateMatrixWorld();
     if (this.camera.matrixWorld.elements.some((v, i) => Math.abs(v - before[i]!) > 1e-5)) this.dirty = 3;
-    if (this.world.belts.length || this.mirror) {
+    if (this.world.belts.length || this.mirror || this.screens) {
       this.view.setFromProjectionMatrix(this.viewM.multiplyMatrices(this.camera.projectionMatrix, this.viewI.copy(this.camera.matrixWorld).invert())); let seen = false;
       for (const e of this.world.belts) if (e.tick(dt, this.camera.position, this.view, this.ground, false)) seen = true;
       if (seen && !this.dirty && now - this.crowdAt > 30) { this.dirty = 1; this.crowdAt = now; }
@@ -869,6 +873,7 @@ export class Visit {
       const seen = this.crowd.tick(dt, this.camera, this.feet, this.ui.xray || this.xk > 0.35 || this.airborne || !!this.ride, this.ui.storeys[this.ui.storey]?.y ?? this.feet.y);
       if (seen && !this.dirty && now - this.crowdAt > 30) this.dirty = 1; if (this.dirty) this.crowdAt = now;
     }
+    if (this.screens) { const c = this.crowd, news = this.screens.tick(dt, this.camera, this.view, this.o.renderer.toneMappingExposure, this.xk > 0 || this.ui.xray || (!!this.ride && this.ride.step === "go"), this.airborne, () => (c?.root.visible ? c.sitting() : [])); if (news && !this.dirty && now - this.crowdAt > 30) { this.dirty = 1; this.crowdAt = now; } }
     if (this.city) { this.city.show(!this.hop); this.city.tick(this.dirty > 0); }
     this.doors(dt);
     const xt = this.ui.xray ? 1 : 0;
@@ -1233,7 +1238,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   }
 
   dispose() {
-    this.lookOff(); this.dead = true; this.notes.dispose(); this.city?.dispose(); this.cabin?.dispose(); this.mirror?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
+    this.lookOff(); this.dead = true; this.notes.dispose(); this.city?.dispose(); this.cabin?.dispose(); this.mirror?.dispose(); this.screens?.dispose(); this.avatar?.dispose(); this.crowd?.dispose(); for (const f of this.offs) f();
     const r = this.o.renderer, s = this.saved;
     this.ao?.dispose(); this.composer?.dispose(); this.env?.dispose(); this.pmrem.dispose();
     this.scene.traverse((x) => (x as THREE.Mesh).geometry?.dispose());
