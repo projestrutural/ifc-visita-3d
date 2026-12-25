@@ -15,6 +15,7 @@ import { disciplineOf, Finishes, repaint, type ConcreteFinish, type PaletteName,
 import { Orbit, type OrbitUi } from "./orbit";
 import { drawCaption } from "./legenda";
 import { Roam } from "./roam";
+import { NONE, Section } from "./section";
 import type { Extras } from "./tour-link";
 import { skinOf, weave, type Slot } from "./textures";
 import { City, NEIGHBOURS, onEarth, saveCityKey, type CityMode, type CityPlace } from "./city";
@@ -37,7 +38,7 @@ import { drawFloor, type FloorPlan } from "./floorplan";
 import { forget } from "./annexes";
 
 /** Everything another screen needs to show the same scene. `p` = eyes, metres in IFC axes from the shared origin. */
-export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pitch: number; hour: number; xray: boolean; floor: FloorFinish; wall: WallFinish; ceiling?: CeilingFinish; door?: DoorFinish; /** people in the building */ crowd?: Amount; /** doors standing open */ doors?: number[]; /** structure and services in vivid colours */ vivid?: boolean; palette?: PaletteName; concrete?: ConcreteFinish; steel?: SteelFinish; skin?: Partial<Record<Slot, string>>; /** cut height while moving across the plan */ top?: number; /** place, day and north, for true shadows */ sun?: SunPlace; /** seen from behind the visitor, and which person */ third?: boolean; who?: string; /** neighbourhood: kind, height, free strip and place */ city?: { m: CityMode; l: number; f: number; at: CityPlace }; /** in a lift: which, height of the cabin floor, doors 0 to 1, stop it goes to */ ride?: [number, number, number, number] }
+export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pitch: number; hour: number; xray: boolean; floor: FloorFinish; wall: WallFinish; ceiling?: CeilingFinish; door?: DoorFinish; /** people in the building */ crowd?: Amount; /** doors standing open */ doors?: number[]; /** structure and services in vivid colours */ vivid?: boolean; palette?: PaletteName; concrete?: ConcreteFinish; steel?: SteelFinish; skin?: Partial<Record<Slot, string>>; /** cut height while moving across the plan */ top?: number; /** upright cut of the guided tour: normal in the plan and distance */ cut?: [number, number, number]; /** place, day and north, for true shadows */ sun?: SunPlace; /** seen from behind the visitor, and which person */ third?: boolean; who?: string; /** neighbourhood: kind, height, free strip and place */ city?: { m: CityMode; l: number; f: number; at: CityPlace }; /** in a lift: which, height of the cabin floor, doors 0 to 1, stop it goes to */ ride?: [number, number, number, number] }
 /** Part of the guided tour. `pass`: nothing to look at when it ends. `see`: the walls turn to glass on the way, or at the stop. `ride`: it ends in a lift. */
 interface TourLeg { /** doors on the way, worked out when it begins */ gates?: Gate[]; p: THREE.Vector3[]; pass?: boolean; stair?: boolean; see?: "way" | "stop"; ride?: { lift: Lift; from: number; to: number } }
 /** `x`: seconds of X-ray left. `done`: no more legs will come. */
@@ -360,8 +361,8 @@ export class Visit {
     // Some files draw their solids inside out: what is seen always faces the eye, or the room would count as buried and turn black.
     const facing = (ao as unknown as { normalMaterial: THREE.Material }).normalMaterial; facing.side = THREE.DoubleSide;
     facing.onBeforeCompile = (sh) => {
-      sh.uniforms["uT"] = this.fin.lens.uT; sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vTop; varying vec3 vEye;").replace("#include <project_vertex>", "#include <project_vertex>\nvTop = (modelMatrix * vec4(transformed, 1.0)).y; vEye = mvPosition.xyz;");
-      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "varying float vTop; varying vec3 vEye; uniform float uT;\nvoid main() {\nif (vTop > uT) discard;").replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nif (dot(normal, vEye) > 0.0) normal = -normal;");
+      sh.uniforms["uT"] = this.fin.lens.uT; sh.uniforms["uS"] = this.fin.lens.uS; sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vTop; varying vec3 vEye;").replace("#include <project_vertex>", "#include <project_vertex>\nvTop = (modelMatrix * vec4(transformed, 1.0)).xyz; vEye = mvPosition.xyz;");
+      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "varying vec3 vTop; varying vec3 vEye; uniform float uT; uniform vec4 uS;\nvoid main() {\nif (vTop.y > uT || (dot(vTop.xz, uS.xz) > uS.w && vTop.y > uS.y)) discard;").replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nif (dot(normal, vEye) > 0.0) normal = -normal;");
     };
     // Glass and sky must not darken what is behind them.
     const inner = ao as unknown as { _overrideVisibility: () => void; _visibilityCache: THREE.Object3D[] };
@@ -626,15 +627,16 @@ export class Visit {
     return out;
   }
   /** Views worth a photograph, kept by themselves during the visit. */
-  readonly moments = new Moments(); private aim1 = false;
+  readonly moments = new Moments(); private aim1 = false; private aim2 = false;
   /** Keeps the view of now too. */
   keepView() { this.aim1 = true; this.dirty = 3; }
   private album(now: number) {
-    const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !(this.remote && (this.remote.third || this.remote.ride || this.remote.top !== undefined)) && this.xk === 0 && !this.ui.xray, hand = this.aim1; if (!this.ground || (!hand && (!walking || this.ui.third || this.sit || !["walk", "tour", "follow"].includes(this.ui.mode)))) return;
+    const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !(this.remote && (this.remote.third || this.remote.ride || this.remote.top !== undefined)) && this.xk === 0 && !this.ui.xray, hand = this.aim1, tour = !hand && this.aim2 && !!this.orbit; this.aim2 = false; if (!this.ground || (!hand && !tour && (!walking || this.ui.third || this.sit || !["walk", "tour", "follow"].includes(this.ui.mode)))) return;
     // Google's city is on the screen only: the picture that is kept is drawn again without it, and the screen put back at once.
     const el = this.o.renderer.domElement, draw = () => { if (this.composer && this.ao) this.composer.render(0); else this.o.renderer.render(this.scene, this.camera); }; let bare = false; const clean = () => { if (!bare && this.city?.mode === "photo" && this.city.state === "on") { bare = true; this.city.hide(true); draw(); } return el; };
-    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: hand ? c.position : this.head, yaw: hand ? c.rotation.y : this.yaw, pitch: hand ? c.rotation.x : this.pitch, sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => cr?.posed() ?? [], get canvas() { return clean(); } };
-    if (hand) { this.aim1 = false; this.moments.add(s, Math.min(75, c.fov)); } else this.moments.watch(now, s);
+    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: hand || tour ? c.position : this.head, yaw: hand ? c.rotation.y : this.yaw, pitch: hand ? c.rotation.x : this.pitch, sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => cr?.posed() ?? [], get canvas() { return clean(); } };
+    const top = this.fin.lens.uT.value, cut = top < NONE ? { min: [-1e5, -1e5, -1e5] as [number, number, number], max: [1e5, top, 1e5] as [number, number, number] } : undefined;
+    if (hand) { this.aim1 = false; this.moments.add(s, Math.min(75, c.fov), cut); } else if (tour) this.moments.view(s, Math.min(75, c.fov), cut); else this.moments.watch(now, s);
     if (bare) { this.city!.hide(false); draw(); }
   }
   async people(amount: Amount): Promise<boolean> {
@@ -716,9 +718,15 @@ export class Visit {
   }
   setOrbit(p: Partial<Pick<OrbitUi, "height" | "dist" | "turn" | "paused">>) { const o = this.orbit; if (!o) return; o.set(p); this.set({ orbit: { ...o.ui } }); }
   /** Ends the flight at once. */
-  private grounded() { const b = this.back; if (!this.orbit) return; this.orbit = null; this.back = null; this.gaps.length = 0; this.thinAt.x = this.shadowAt.x = this.indoorAt.x = 1e9; if (b) this.stand(b.p, b.yaw, b.pitch); this.set({ mode: this.remote ? "follow" : "walk", orbit: null }); }
+  /** The section box of the guided tour, over the flight. Seconds it takes; 0 = none. */ private slice: Section | null = null; private sliceAt = 0;
+  private cutaway(on: boolean): number {
+    if (this.slice) { this.slice.dispose(); this.slice = null; for (const b of this.world?.blocks ?? []) b.mesh.customDepthMaterial = undefined; this.thinAt.x = this.shadowAt.x = 1e9; this.dirty = 3; } if (!on || !this.orbit || !this.world || !this.entry) return 0;
+    const s = (this.slice = new Section(this.world, this.entry.body, this.fin.lens.uT, this.fin.lens.uS, this.world.storeys.filter((x) => !x.roof), () => this.camera.position.clone())); this.scene.add(s.root); for (const b of this.world.blocks) if (b.mesh.castShadow) b.mesh.customDepthMaterial = this.fin.shade; this.thinAt.x = 1e9; const near = this.orbit.close(); this.setOrbit({ dist: near, height: Math.round(this.orbit.high * 0.8 + near * 0.7), turn: 110 }); return s.dur;
+  }
+  private grounded() { const b = this.back; if (!this.orbit) return; this.cutaway(false); this.orbit = null; this.back = null; this.gaps.length = 0; this.thinAt.x = this.shadowAt.x = this.indoorAt.x = 1e9; if (b) this.stand(b.p, b.yaw, b.pitch); this.set({ mode: this.remote ? "follow" : "walk", orbit: null }); }
   private circle(dt: number) {
-    const o = this.orbit!, { p, to, moving } = o.tick(dt, performance.now()), a = this.aim(to, p); this.camera.position.copy(p); this.camera.rotation.set(a.pitch, a.yaw, 0); this.yaw = a.yaw; if (moving) this.dirty = 3;
+    const o = this.orbit!, { p, to, moving } = o.tick(dt, performance.now()), a = this.aim(to, p); this.camera.position.copy(p); this.camera.rotation.set(a.pitch, a.yaw, 0); this.yaw = a.yaw; this.pitch = a.pitch; if (moving) this.dirty = 3;
+    if (this.slice) { this.slice.tick(dt); this.dirty = 3; const now = performance.now(); if (now - this.sliceAt > (this.touch ? 500 : 200)) { this.sliceAt = now; this.o.renderer.shadowMap.needsUpdate = true; } }
   }
   private roam: Roam | null = null;
   /** Ends the guided tour from outside: a tool was opened, say. */
@@ -744,7 +752,8 @@ export class Visit {
       },
       probe: (dir, from) => { // only what is seen: finished rooms hide the structure and the services inside them
         const g = v.ground, h = g?.cast(from ? from.clone().add(v.o.origin) : eye(), dir, 14, g.every.filter((b) => !b.barrier && b.kind !== "mep")); return h ? { p: rel(h.point), n: h.normal.clone() } : null; }, eye: () => rel(eye()), facing: () => ({ ahead: new THREE.Vector3(-Math.sin(v.yaw), 0, -Math.cos(v.yaw)), right: new THREE.Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw)) }),
-      props: (l) => v.notes.lend(l), say: (t) => { if (v.roam) v.set({ roam: t }); }, spin: (dt) => { v.wantYaw += dt * 0.3; v.wantPitch += (-0.12 - v.wantPitch) * damp(2, dt); v.dirty = 3; },
+      props: (l) => v.notes.lend(l), say: (t) => { if (v.roam) v.set({ roam: t }); }, low: () => { const o = v.orbit; if (o) v.setOrbit({ dist: Math.round(o.close() * 1.2), height: Math.max(3, Math.round(o.high * 0.4)), turn: 70 }); }, section: (on) => v.cutaway(on), cutting: () => v.slice?.say ?? "", picture: () => { if (!v.slice || v.slice.still !== null) v.aim2 = true; },
+      spin: (dt) => { v.wantYaw += dt * 0.3; v.wantPitch += (-0.12 - v.wantPitch) * damp(2, dt); v.dirty = 3; },
     });
     this.set({ mode: "tour", roam: "" }); await r.next();
   }
@@ -825,11 +834,11 @@ export class Visit {
   // ---- shared scene --------------------------------------------------------------------------------------------
   state(): VisitState {
     const c = this.airborne ? this.camera.position : this.head, o = this.o.origin, r = (n: number, k = 1000) => Math.round(n * k) / k;
-    return { v: 1, p: [r(c.x - o.x), r(-(c.z - o.z)), r(c.y - o.y)], yaw: r(wrap(this.yaw)), pitch: r(this.airborne ? this.camera.rotation.x : this.pitch), hour: this.ui.hour, xray: this.ui.xray, floor: this.ui.floor, wall: this.ui.wall, ceiling: this.ui.ceiling, ...(this.ui.leaf !== "veneer" ? { door: this.ui.leaf } : {}), ...(this.ui.crowd !== "none" ? { crowd: this.ui.crowd } : {}), vivid: this.ui.vivid, palette: this.ui.palette, concrete: this.ui.concrete, steel: this.ui.steel, ...(Object.keys(this.ui.skin).length ? { skin: this.ui.skin } : {}), ...(this.city && this.city.mode !== "none" && this.spotAt ? { city: { m: this.city.mode, l: this.city.lift, f: this.city.free, at: this.spotAt } } : {}), ...(this.ui.third && !this.orbit ? { third: true, who: this.ui.who } : {}), ...(this.ride ? { ride: [this.lifts.indexOf(this.ride.lift), r(this.ride.y - o.y), r(this.ride.step === "go" ? 0 : (this.ride.step === "open" || this.ride.step === "out" ? this.ride.to : this.ride.from).door.open, 100), this.ride.lift.stops.indexOf(this.ride.to)] as [number, number, number, number] } : {}), sun: this.ui.sun, ...(this.hop ? { top: r(this.fin.lens.uT.value - o.y) } : {}), doors: this.world?.doors.flatMap((d, i) => (d.hold || d.auto ? [i] : [])) ?? [] };
+    return { v: 1, p: [r(c.x - o.x), r(-(c.z - o.z)), r(c.y - o.y)], yaw: r(wrap(this.yaw)), pitch: r(this.airborne ? this.camera.rotation.x : this.pitch), hour: this.ui.hour, xray: this.ui.xray, floor: this.ui.floor, wall: this.ui.wall, ceiling: this.ui.ceiling, ...(this.ui.leaf !== "veneer" ? { door: this.ui.leaf } : {}), ...(this.ui.crowd !== "none" ? { crowd: this.ui.crowd } : {}), vivid: this.ui.vivid, palette: this.ui.palette, concrete: this.ui.concrete, steel: this.ui.steel, ...(Object.keys(this.ui.skin).length ? { skin: this.ui.skin } : {}), ...(this.city && this.city.mode !== "none" && this.spotAt ? { city: { m: this.city.mode, l: this.city.lift, f: this.city.free, at: this.spotAt } } : {}), ...(this.ui.third && !this.orbit ? { third: true, who: this.ui.who } : {}), ...(this.ride ? { ride: [this.lifts.indexOf(this.ride.lift), r(this.ride.y - o.y), r(this.ride.step === "go" ? 0 : (this.ride.step === "open" || this.ride.step === "out" ? this.ride.to : this.ride.from).door.open, 100), this.ride.lift.stops.indexOf(this.ride.to)] as [number, number, number, number] } : {}), sun: this.ui.sun, ...(this.hop || this.fin.lens.uT.value < NONE ? { top: r(this.fin.lens.uT.value - o.y) } : {}), ...(this.slice && this.fin.lens.uS.value.w < NONE ? { cut: [r(this.fin.lens.uS.value.x, 1e5), r(this.fin.lens.uS.value.z, 1e5), r(this.fin.lens.uS.value.w - this.fin.lens.uS.value.x * o.x - this.fin.lens.uS.value.z * o.z)] as [number, number, number] } : {}), doors: this.world?.doors.flatMap((d, i) => (d.hold || d.auto ? [i] : [])) ?? [] };
   }
   /** Live presentation: show the presenter's scene (null = walk on alone from here). */
   follow(s: VisitState | null) {
-    if (s) this.quit(); if (!s) { this.remote = null; if (this.ui.mode === "follow") { this.land(); this.set({ mode: "walk" }); this.aside(); } return; }
+    if (s) this.quit(); if (!s) { if (this.remote && !this.hop) { this.fin.lens.uT.value = NONE; this.fin.lens.uS.value.set(0, 0, 0, NONE); this.dirty = 3; } this.remote = null; if (this.ui.mode === "follow") { this.land(); this.set({ mode: "walk" }); this.aside(); } return; }
     const first = !this.remote; this.remote = s;
     if (this.ui.mode !== "follow") { this.orbit = null; this.back = null; this.flight = null; this.move = null; this.tour = null; this.set({ mode: "follow", planning: false }); }
     if (this.world) { this.apply(s); if (first) this.jump(s); }
@@ -1088,7 +1097,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     for (const b of this.world!.blocks) {
       const k = b.kind; if (k !== "furniture" && k !== "ceramic" && k !== "generic" && k !== "mep" && k !== "rail" && k !== "frame" && k !== "glass") continue;
       if (b.barrier) continue;
-      const d = b.box.distanceToPoint(c), put = k === "furniture" || k === "ceramic", far = b.tiny ? 9 : put && fly && !this.hop ? (this.level === 2 ? 28 : 14) /* from the air little is seen of the rooms, and furniture is most of the triangles */ : k === "frame" || k === "glass" ? Infinity : this.hop ? 22 : fly ? 45 : k === "mep" && x ? 45 : k === "rail" || k === "generic" ? 40 : 18, on = !(x && put) && d < far && !(this.hop && b.box.min.y > this.fin.lens.uT.value);
+      const d = b.box.distanceToPoint(c), put = k === "furniture" || k === "ceramic", far = b.tiny ? 9 : put && fly && !this.hop ? (this.slice ? (this.level === 2 ? 110 : 60) : this.level === 2 ? 28 : 14) /* from the air little is seen of the rooms, and furniture is most of the triangles */ : k === "frame" || k === "glass" ? Infinity : this.hop ? 22 : fly ? 45 : k === "mep" && x ? 45 : k === "rail" || k === "generic" ? 40 : 18, on = !(x && put) && d < far && !(this.hop && b.box.min.y > this.fin.lens.uT.value);
       if (!on) { b.mesh.visible = false; b.miss = 0; continue; }
       if (x || fly || k === "mep" || d < 1.5) { b.mesh.visible = true; b.miss = 0; } else { this.veiled.push(b); b.mesh.visible = (b.miss ?? 0) < BLIND; }
     }
@@ -1324,7 +1333,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     const L = this.remote!.ride, lf = L && this.lifts[L[0]]; // the presenter is in a lift
     if (L && lf) { const y = L[1] + this.o.origin.y; let here = lf.stops[0]!; for (const q of lf.stops) if (Math.abs(q.y - y) < Math.abs(here.y - y)) here = q; this.cabinFor(lf).set(y, L[2], plain(here.name), L[2] ? 0 : (lf.stops[L[3]]?.y ?? y) > y ? 1 : -1); this.world!.root.visible = L[2] > 0; this.dirty = 3; } else { this.world!.root.visible = true; if (this.cabin) this.cabin.root.visible = false; }
     const s = this.remote!, e = this.eye(s), up = s.top !== undefined, c = this.head, k = damp(9, dt);
-    this.fin.lens.uT.value = s.top === undefined ? 1e9 : s.top + this.o.origin.y;
+    this.fin.lens.uT.value = s.top === undefined ? 1e9 : s.top + this.o.origin.y; const q = s.cut; if (q) this.fin.lens.uS.value.set(q[0], (this.world?.groundY ?? 0) + 0.12, q[1], q[2] + q[0] * this.o.origin.x + q[1] * this.o.origin.z); else this.fin.lens.uS.value.set(0, 0, 0, NONE);
     if (c.distanceTo(e) > 12 && !this.flight) c.copy(e); else c.lerp(e, k);
     this.yaw += wrap(s.yaw - this.yaw) * k; this.pitch += (s.pitch - this.pitch) * k; this.wantYaw = this.yaw; this.wantPitch = this.pitch;
     this.camera.rotation.set(this.pitch, this.yaw, 0); this.feet.set(c.x, c.y - EYE, c.z); this.eyeY = c.y;

@@ -16,6 +16,9 @@ export class Orbit {
     this.ui = { height, dist, turn: 80, paused: false, min, max: Math.max(300, Math.round(dist * 4)), top: Math.max(200, Math.round(height * 4)) }; this.h = height; this.d = dist; this.a = from;
   }
   set(p: Partial<Pick<OrbitUi, "height" | "dist" | "turn" | "paused">>) { if (p.dist !== undefined && p.dist !== this.ui.dist) this.due = 0; Object.assign(this.ui, p); this.ui.dist = Math.min(this.ui.max, Math.max(this.ui.min, this.ui.dist)); this.ui.height = Math.min(this.ui.top, Math.max(3, this.ui.height)); }
+  /** The guided tour flies closer than a visitor would choose: distance that just fits the building. */
+  close() { this.ui.min = Math.min(this.ui.min, Math.ceil((this.ui.min - 8) * 1.2 + 4)); return this.ui.min; }
+  get high() { return this.tall; }
   /** By hand: turns round the building and goes up or down; the flight goes on a moment later. */
   drag(dx: number, dy: number) { this.a += dx; this.set({ height: this.ui.height + dy }); this.wait = 1.6; this.pace = 0; }
   private readonly at = (a: number, d: number) => [this.c.x + Math.cos(a) * d, this.c.z + Math.sin(a) * d] as const;

@@ -243,7 +243,9 @@ const RANK: Record<Kind, number> = { mirror: 0, trim: 0, door: 0, frame: 0, rail
 
 export class Finishes {
   /** X-ray lens: a ball in front of the eyes, in scene coordinates. Inside it walls, floors and ceilings are a faint veil; outside, nothing changes. */
-  readonly lens = { uC: { value: new THREE.Vector3() }, uR: { value: 0 }, /** nothing above this height is drawn (open view of a storey while moving across the plan) */ uT: { value: 1e9 } };
+  /** For the sun: what the section takes away throws no shadow. */
+  readonly shade = (() => { const m = new THREE.MeshDepthMaterial(); m.onBeforeCompile = (sh) => { sh.uniforms["uT"] = this.lens.uT; sh.uniforms["uS"] = this.lens.uS; sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vLens;").replace("#include <project_vertex>", "#include <project_vertex>\nvLens = (modelMatrix * vec4(transformed, 1.0)).xyz;"); sh.fragmentShader = sh.fragmentShader.replace("void main() {", "varying vec3 vLens; uniform float uT; uniform vec4 uS;\nvoid main() {\nif (vLens.y > uT || (dot(vLens.xz, uS.xz) > uS.w && vLens.y > uS.y)) discard;"); }; return m; })();
+  readonly lens = { uC: { value: new THREE.Vector3() }, uR: { value: 0 }, /** nothing above this height is drawn (open view of a storey while moving across the plan) */ uT: { value: 1e9 }, /** nor beyond this upright plane: x and z = normal, w = distance, and y = height of the ground, which stays (section box of the guided tour) */ uS: { value: new THREE.Vector4(0, 0, 0, 1e9) } };
   private readonly cast = concreteMaps();
   readonly veil = new Map<Kind, THREE.MeshStandardMaterial>();
   readonly mats: Record<Kind, THREE.MeshStandardMaterial>;
@@ -271,11 +273,11 @@ export class Finishes {
       mep: mk({ vertexColors: true, roughness: 0.45, metalness: 0.15 }),
     };
     for (const [k, m] of Object.entries(this.mats) as [Kind, THREE.MeshStandardMaterial][]) { m.polygonOffset = RANK[k] > 0; m.polygonOffsetFactor = RANK[k] * 0.15; m.polygonOffsetUnits = RANK[k] * 8; }
-    const cut = (m: THREE.MeshStandardMaterial, body: string, poche = false, floor = false, ceiling = false) => { // poche: cut walls look solid from above, as on a plan
+    const cut = (m: THREE.MeshStandardMaterial, body: string, poche = false, floor = false, ceiling = false, land = false) => { // poche: cut walls look solid from above, as on a plan
       m.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, this.lens, floor ? this.under : {});
         sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vLens;").replace("#include <project_vertex>", "#include <project_vertex>\n#ifdef USE_INSTANCING\nvLens = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\nvLens = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif");
-        sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vLens; uniform vec3 uC; uniform float uR; uniform float uT;").replace("#include <color_fragment>", `#include <color_fragment>\nif (vLens.y > uT) discard;\n${poche ? "if (uT < 1.0e8 && !gl_FrontFacing) diffuseColor.rgb = vec3(0.035, 0.04, 0.05);\n" : ""}float lens = distance(vLens, uC);\n${floor ? "bool below = cameraPosition.y < vLens.y; if (below) diffuseColor.rgb = texture2D(cMap, vMapUv * cRep).rgb * cCol;\n" : ""}${body}`);
+        sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vLens; uniform vec3 uC; uniform float uR; uniform float uT; uniform vec4 uS;").replace("#include <color_fragment>", `#include <color_fragment>\nif (vLens.y > uT${land ? "" : " || (dot(vLens.xz, uS.xz) > uS.w && vLens.y > uS.y)"}) discard;\n${poche ? "if (min(uT, uS.w) < 1.0e8 && !gl_FrontFacing) diffuseColor.rgb = vec3(0.035, 0.04, 0.05);\n" : floor ? "if (uS.w < 1.0e8 && !gl_FrontFacing) diffuseColor.rgb = vec3(0.035, 0.04, 0.05);\n" : ""}float lens = distance(vLens, uC);\n${floor ? "bool below = cameraPosition.y < vLens.y; if (below) diffuseColor.rgb = texture2D(cMap, vMapUv * cRep).rgb * cCol;\n" : ""}${body}`);
         // A surface is lit from the side it is seen, however the file drew it.
         sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${floor ? "if (below) normal = nonPerturbedNormal;\n" : ""}if (dot(normal, vViewPosition) < 0.0) normal = -normal;`);
         if (floor) sh.fragmentShader = sh.fragmentShader.replace("uniform float uT;", "uniform float uT; uniform sampler2D cMap; uniform vec3 cCol; uniform float cRep; uniform float cRough;").replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nif (below) roughnessFactor = cRough;");
@@ -283,9 +285,9 @@ export class Finishes {
         if (floor || ceiling) sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${floor ? "if (below) " : ""}totalEmissiveRadiance += diffuseColor.rgb * vec3(0.13, 0.15, 0.19);`);
       };
       if (m === this.mats.mirror) { const was = m.onBeforeCompile; m.onBeforeCompile = (sh, r) => { was.call(m, sh, r); Object.assign(sh.uniforms, looking); sh.fragmentShader = sh.fragmentShader.replace("uniform float uT;", "uniform float uT; uniform float mOn; uniform sampler2D mMap; uniform mat4 mAt; uniform vec4 mPlane;").replace("#include <opaque_fragment>", "if (mOn > 0.5 && abs(dot(vLens, mPlane.xyz) + mPlane.w) < 0.05 && dot(cameraPosition, mPlane.xyz) + mPlane.w > 0.0) { vec4 mq = mAt * vec4(vLens, 1.0); outgoingLight = min(texture2D(mMap, mq.xy / mq.w).rgb, vec3(40.0)) * vec3(0.9, 0.94, 0.93) + min(reflectedLight.directSpecular, vec3(12.0)); }\n#include <opaque_fragment>"); }; }
-      m.customProgramCacheKey = () => `${m === this.mats.mirror ? "mirror:" : ""}visit:${poche}:${floor}:${ceiling}:${body}`;
+      m.customProgramCacheKey = () => `${m === this.mats.mirror ? "mirror:" : ""}visit:${poche}:${floor}:${ceiling}:${land}:${body}`;
     };
-    for (const [k, m] of Object.entries(this.mats) as [Kind, THREE.MeshStandardMaterial][]) if (!LENS.includes(k)) cut(m, "", k === "concrete");
+    for (const [k, m] of Object.entries(this.mats) as [Kind, THREE.MeshStandardMaterial][]) if (!LENS.includes(k)) cut(m, "", k === "concrete" || k === "roof", false, false, k === "site");
     for (const k of LENS) {
       const v = this.mats[k].clone(); v.transparent = true; v.depthWrite = false;
       cut(this.mats[k], "if (lens < uR) discard;", k === "wall" || k === "archConcrete", k === "floor", k === "ceiling");
@@ -293,7 +295,7 @@ export class Finishes {
       this.veil.set(k, v);
     }
     this.ground = mk({ map: this.tex("grass"), roughness: 1 });
-    cut(this.ground, "if (lens < uR) discard;"); // foundations and buried pipes
+    cut(this.ground, "if (lens < uR) discard;", false, false, false, true); // foundations and buried pipes
     this.set(this.floor, this.wall, this.ceiling);
   }
   private tex(k: keyof typeof TEX) {

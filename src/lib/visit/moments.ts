@@ -45,6 +45,12 @@ export class Moments {
     const src = (c.height / 480) * s.canvas.width; c.getContext("2d")!.drawImage(s.canvas, 0, Math.max(0, (s.canvas.height - src) / 2), s.canvas.width, Math.min(src, s.canvas.height), 0, 0, 480, c.height);
     return { id: ++this.n, mine, chosen: room(this.list, mine), score, p: s.eye.clone(), yaw: s.yaw, pitch: mine ? s.pitch : 0, fov, sun: s.sun.clone(), people: s.posed(), thumb: c.toDataURL("image/jpeg", 0.72), shot: wide(s.canvas) };
   }
+  /** A view of the building from outside or in section, chosen by the tour itself: kept among the automatic ones, unless there is one like it. */
+  view(s: Scene, fov: number, cut?: Moment["cut"]) {
+    if (!this.on || !this.auto || this.hold || this.list.filter((m) => !m.mine).length >= KEPT) return; const turn = (m: Moment) => Math.abs(Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw)));
+    if (this.list.some((m) => m.p.distanceTo(s.eye) < 14 && turn(m) < 0.45 && Math.abs((m.cut?.max[1] ?? 1e5) - (cut?.max[1] ?? 1e5)) < 1)) return;
+    const m = this.snap(s, 50, true, fov); m.mine = false; m.chosen = room(this.list, false); if (cut) m.cut = cut; this.list = [...this.list, m]; this.onChange?.();
+  }
   /** Called right after a frame was drawn (the thumbnail comes from it). */
   watch(now: number, s: Scene) {
     if (!this.on || !this.auto || this.hold || now < this.next) return; this.next = now + 450; if (Math.abs(s.pitch) > 0.3) return;
@@ -56,9 +62,9 @@ export class Moments {
     const m = this.snap(s, score, false); m.chosen ||= was && room(this.list, false); this.list = [...this.list, m].sort((a, b) => a.id - b.id); this.onChange?.();
   }
   /** The view of now, as it is: taken by hand, it does not use the places of the automatic ones. */
-  add(s: Scene, fov: number): boolean {
+  add(s: Scene, fov: number, cut?: Moment["cut"]): boolean {
     if (!this.on || this.list.filter((m) => m.mine).length >= EXTRA) return false;
-    this.list = [...this.list, this.snap(s, 1e9, true, fov)]; this.onChange?.(); return true;
+    const m = this.snap(s, 1e9, true, fov); if (cut) m.cut = cut; this.list = [...this.list, m]; this.onChange?.(); return true;
   }
   clear() { if (this.list.length) { this.list = []; this.onChange?.(); } }
   choose(id: number, on: boolean) { const m = this.list.find((x) => x.id === id); if (!m || m.chosen === on || (on && !room(this.list, m.mine))) return; this.list = this.list.map((x) => (x === m ? { ...x, chosen: on } : x)); this.onChange?.(); }
