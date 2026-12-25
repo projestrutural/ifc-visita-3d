@@ -1,4 +1,4 @@
-// Screens in use: an afternoon programme on the televisions, spreadsheets and documents on the computers, which move when somebody sits in front.
+// Screens in use: an afternoon programme on the televisions (cartoons in houses and flats), spreadsheets and documents on the computers, which move when somebody sits in front.
 import * as THREE from "three";
 import type { PeopleFile } from "./avatar";
 import type { Ground } from "./ground";
@@ -122,13 +122,19 @@ function card(g: G) {
   const q = g.createLinearGradient(0, 0, 640, 360); q.addColorStop(0, "#e0523d"); q.addColorStop(1, "#f58d3c"); g.fillStyle = q; g.fillRect(0, 0, 640, 360); g.fillStyle = "#ffb71c"; g.beginPath(); g.arc(320, 165, 62, Math.PI, 0); g.fill(); g.strokeStyle = "#ffb71c"; g.lineWidth = 12; g.lineCap = "round"; for (let k = 1; k < 6; k++) { const a = Math.PI + (k * Math.PI) / 6; g.beginPath(); g.moveTo(320 + Math.cos(a) * 80, 165 + Math.sin(a) * 80); g.lineTo(320 + Math.cos(a) * 100, 165 + Math.sin(a) * 100); g.stroke(); } text(g, "TARDE DE SOL", 320, 245, 60, "#fff", 800, "center"); text(g, "JÁ VOLTAMOS", 320, 290, 24, "#fff", 600, "center");
 }
 
+/** The same for the children's channel of the homes. */
+function cartoon(g: G) {
+  const q = g.createLinearGradient(0, 0, 0, 360); q.addColorStop(0, "#ff9fbc"); q.addColorStop(1, "#ffd98a"); g.fillStyle = q; g.fillRect(0, 0, 640, 360); for (const [x, y, r, c] of [[276, 112, 32, "#ff6f91"], [320, 78, 41, "#ffd34d"], [366, 110, 34, "#4cc7e8"]] as const) { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } g.lineJoin = "round"; g.textAlign = "center"; g.strokeStyle = "#fff"; g.lineWidth = 14; g.font = `800 74px ${FONT}`; g.strokeText("BOLHINHA", 320, 236); text(g, "BOLHINHA", 320, 236, 74, "#e4633f", 800, "center"); text(g, "hora do desenho!", 320, 288, 30, "#3b2a4a", 700, "center");
+}
+
+export interface Lit { /** 4 corners of each screen: x, y, z, u, v */ onde: number[][]; foto: Promise<Blob | null> }
 interface Shown { s: Screen; mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; c: THREE.Vector3; n: THREE.Vector3; look: number; d: number; seen: number; busy: boolean; /** the one this monitor is for */ bed: Bed | null }
 export class Screens {
   readonly root = new THREE.Group();
   private readonly list: Shown[] = []; private readonly still: (THREE.MeshBasicMaterial | undefined)[] = []; private readonly live: ({ m: THREE.MeshBasicMaterial; g: G; t: number; at: number } | undefined)[] = []; private readonly tv: THREE.MeshBasicMaterial;
   private film: HTMLVideoElement | null = null; /** the programme, until its first picture is there */ private reel: THREE.VideoTexture | null = null; private url = ""; private asked = false; private bad = false; private clock = 0; private turn = 0; private frame = 0; private next = 0; private dead = false;
-  constructor(world: World, private readonly ground: Ground, private readonly file: PeopleFile, private readonly changed: () => void) {
-    this.tv = this.material(640, 360, card).m; const used = new Map<string, number>();
+  constructor(world: World, private readonly ground: Ground, private readonly file: PeopleFile, private readonly changed: () => void, /** a house or a flat: cartoons on the televisions */ private readonly home = false) {
+    this.tv = this.material(640, 360, home ? cartoon : card).m; const used = new Map<string, number>();
     for (const s of world.screens) {
       const k = this.side(s, world); if (!k) continue; const n = s.n.clone().multiplyScalar(k), c = (k > 0 ? s.a : s.b).clone().addScaledVector(n, 0.005), w = s.w * 0.965, h = s.h * 0.945, geo = new THREE.PlaneGeometry(w, h), uv = geo.getAttribute("uv"), want = 16 / 9, r = w / h, kx = Math.min(1, r / want), ky = Math.min(1, want / r);
       if (s.kind === "tv") for (let i = 0; i < 4; i++) uv.setXY(i, 0.5 + (uv.getX(i) - 0.5) * kx, 0.5 + (uv.getY(i) - 0.5) * ky); // the picture fills the screen without stretching
@@ -147,7 +153,7 @@ export class Screens {
   private async load() {
     this.asked = true;
     try {
-      const raw = await this.file("tv.bin"); if (this.dead) return; const v = document.createElement("video"); v.muted = v.loop = v.playsInline = true; v.setAttribute("playsinline", ""); v.setAttribute("muted", ""); v.preload = "auto"; v.src = this.url = URL.createObjectURL(new Blob([raw], { type: "video/mp4" }));
+      const raw = await this.file(this.home ? "desenho.bin" : "tv.bin"); if (this.dead) return; const v = document.createElement("video"); v.muted = v.loop = v.playsInline = true; v.setAttribute("playsinline", ""); v.setAttribute("muted", ""); v.preload = "auto"; v.src = this.url = URL.createObjectURL(new Blob([raw], { type: "video/mp4" }));
       await new Promise<void>((ok, no) => { v.onloadeddata = () => ok(); v.onerror = () => no(new Error("video")); setTimeout(() => no(new Error("late")), 60000); }); if (this.dead) return;
       v.currentTime = (Date.now() / 1000) % v.duration; const t = new THREE.VideoTexture(v); t.colorSpace = THREE.SRGBColorSpace; this.reel = t; this.film = v;
     } catch { if (this.dead) return; this.bad = true; setTimeout(() => { this.asked = this.bad = false; }, 60000); } // the card stays, and it is tried again
@@ -174,7 +180,16 @@ export class Screens {
     if (this.next <= 0 && now.size) { this.next = 0.07; const k = [...now].sort((a, b) => this.live[a]!.at - this.live[b]!.at)[0]!, l = this.live[k]!; l.at = ++this.turn; DRAW[k]!(l.g, l.t); l.m.map!.needsUpdate = true; news = true; }
     return news;
   }
+  /** What the screens near a place show now, to go along in a picture: the corners of each, with the part of the image it shows. */
+  now(p: THREE.Vector3): Lit[] {
+    if (!this.root.visible) return []; this.root.updateMatrixWorld(true); const by = new Map<THREE.MeshBasicMaterial, number[][]>();
+    for (const x of this.list) {
+      if (x.c.distanceTo(p) > 40) continue; const P = x.mesh.geometry.getAttribute("position"), U = x.mesh.geometry.getAttribute("uv"), l: number[] = []; for (let i = 0; i < 4; i++) { A.fromBufferAttribute(P, i).applyMatrix4(x.mesh.matrixWorld); l.push(...[A.x, A.y, A.z, U.getX(i), U.getY(i)].map((v) => Math.round(v * 1e4) / 1e4)); }
+      by.set(x.mesh.material, [...(by.get(x.mesh.material) ?? []), l]);
+    }
+    return [...by].map(([m, onde]) => { const from = m.map!.image as HTMLCanvasElement | HTMLVideoElement, w = from instanceof HTMLVideoElement ? from.videoWidth : from.width, h = from instanceof HTMLVideoElement ? from.videoHeight : from.height, c = document.createElement("canvas"); c.width = Math.max(1, w); c.height = Math.max(1, h); c.getContext("2d")!.drawImage(from, 0, 0); return { onde, foto: new Promise<Blob | null>((ok) => c.toBlob(ok, "image/jpeg", 0.88)) }; });
+  }
   private moving(k: number) { return (this.live[k] ??= { ...this.material(...size(k), (g) => DRAW[k]!(g, START)), t: START, at: 0 }).m; }
-  get tally() { return { vital: this.list.filter((x) => x.s.kind === "vital").length, withBed: this.list.filter((x) => x.bed).length, alive: this.list.filter((x) => x.bed && x.busy).length, tv: this.list.filter((x) => x.s.kind === "tv").length, pc: this.list.filter((x) => x.s.kind === "pc").length, near: this.list.filter((x) => x.mesh.visible).length, busy: this.list.filter((x) => x.mesh.visible && x.busy).length, film: this.film ? this.film.currentTime : this.bad ? "bad" : null }; }
+  get tally() { return { home: this.home, vital: this.list.filter((x) => x.s.kind === "vital").length, withBed: this.list.filter((x) => x.bed).length, alive: this.list.filter((x) => x.bed && x.busy).length, tv: this.list.filter((x) => x.s.kind === "tv").length, pc: this.list.filter((x) => x.s.kind === "pc").length, near: this.list.filter((x) => x.mesh.visible).length, busy: this.list.filter((x) => x.mesh.visible && x.busy).length, film: this.film ? this.film.currentTime : this.bad ? "bad" : null }; }
   dispose() { this.dead = true; this.film?.pause(); this.reel?.dispose(); if (this.film) this.film.src = ""; if (this.url) URL.revokeObjectURL(this.url); for (const x of this.list) x.mesh.geometry.dispose(); for (const m of [this.tv, ...this.still, ...this.live.map((l) => l?.m)]) { m?.map?.dispose(); m?.dispose(); } this.root.removeFromParent(); }
 }

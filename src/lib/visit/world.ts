@@ -11,7 +11,7 @@ import type { DoorHint, DoorHints } from "./door-hints";
 import { ESCALATOR, Escalator, readSteps } from "./escalators";
 import { COLOURED, disciplineOf, kindOf, layerOf, vividOf, SOLID, type Finishes, type Kind, type Layer } from "./finishes";
 
-export interface VisitSource { id: string; model: FragmentsModel; meta: ElementMeta[]; hidden: Set<number>; /** how the doors open, from the IFC text */ hints?: DoorHints; layer?: Layer }
+export interface VisitSource { id: string; /** name of the file */ name?: string; model: FragmentsModel; meta: ElementMeta[]; hidden: Set<number>; /** how the doors open, from the IFC text */ hints?: DoorHints; layer?: Layer }
 export interface Block { box: THREE.Box3; geometry: THREE.BufferGeometry; mesh: THREE.Mesh; kind: Kind; solid: boolean; /** glimpses that failed since it was last seen */ miss?: number; /** studs, screws, buttons: only drawn from near, never in the way */ tiny?: boolean; /** never drawn: only stops feet */ barrier?: boolean; /** model it comes from */ src?: string }
 /** One moving panel of a door: hinged (turns around a vertical axis) or sliding. */
 export interface Leaf { group: THREE.Group; sign: number; slide: THREE.Vector3 | null; /** no panel could be told apart: the whole door gives way */ whole?: boolean; home?: THREE.Vector3; /** drawn standing open: the turn that closes it */ rest?: number; /** counter top that lifts: the axis it turns on */ flap?: THREE.Vector3; /** shutter: where its slats vanish, how far it goes up, and the slats as drawn */ roll?: { top: number; rise: number; parts: { at: THREE.BufferAttribute; y: Float32Array }[] } }
@@ -309,7 +309,7 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
           const me = new THREE.Mesh(box.geometry().translate(-at.x, -at.y, -at.z), fin.mats[skin]); me.castShadow = me.receiveShadow = true; group.add(me); group.position.copy(at); root.add(group);
           doors.push({ ...flap.door, src: current, name: `${m.name ?? ""} ${m.family}`, leaves: [{ group, sign: 1, slide: null, flap: flap.axis }], open: 0, side: 1, hold: false, auto: false, swing: 0, flap: true, ...(gate ? { gate: true } : { closet: true }) });
         }
-        for (const q of flap?.rest ?? parts) add(q, layerOf(kind) === "arch" && kind !== "ceramic" && (q.clear || q === pane) ? "glass" : kind, m, (k) => bucket(k, c, k === "generic" && extent(q) < 0.08));
+        for (const q of flap?.rest ?? parts) add(q, layerOf(kind) === "arch" && kind !== "ceramic" && kind !== "water" && (q.clear || q === pane) ? "glass" : kind, m, (k) => bucket(k, c, k === "generic" && extent(q) < 0.08));
       }
       if (job.rank >= 4) extra += triangles - before;
       done += ids.length; progress(Math.round((done / Math.max(total, 1)) * 100));
@@ -325,7 +325,7 @@ export async function buildWorld(sources: VisitSource[], fin: Finishes, maxTrian
   for (const [key, b] of buckets) {
     if (!b.ni) continue;
     const geometry = b.geometry(), mesh = new THREE.Mesh(geometry, fin.mats[b.kind]);
-    mesh.castShadow = b.kind !== "glass" && b.kind !== "site" && !b.tiny; mesh.receiveShadow = b.kind !== "glass"; mesh.matrixAutoUpdate = false;
+    mesh.castShadow = b.kind !== "glass" && b.kind !== "water" && b.kind !== "site" && !b.tiny; mesh.receiveShadow = b.kind !== "glass"; mesh.matrixAutoUpdate = false;
     root.add(mesh); buckets.delete(key);
     blocks.push({ box: b.box, geometry, mesh, kind: b.kind, solid: SOLID.has(b.kind) && !b.tiny, ...(b.tiny ? { tiny: true } : {}), src: b.src });
   }

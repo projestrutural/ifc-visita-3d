@@ -21,6 +21,7 @@ import { skinOf, weave, type Slot } from "./textures";
 import { City, NEIGHBOURS, onEarth, saveCityKey, type CityMode, type CityPlace } from "./city";
 import { buildWorld, masses, terrain, type Block, type Door, type Mass, type VisitSource, type World, type Seat } from "./world";
 import { Avatar, fromSite, type PeopleFile } from "./avatar";
+import { isHome } from "./home";
 import { PEOPLE, personOf } from "./people";
 import { Crowd, type Amount } from "./crowd";
 import { Guests } from "./guests";
@@ -243,7 +244,7 @@ export class Visit {
   /** Screens and mirrors of the building, if there are any. */
   private screens: Screens | null = null;
   private glaze() {
-    this.screens?.dispose(); this.screens = null; if (this.world!.screens.length) { this.screens = new Screens(this.world!, this.ground!, this.o.people ?? fromSite, () => { this.dirty = 3; }); this.scene.add(this.screens.root); }
+    this.screens?.dispose(); this.screens = null; if (this.world!.screens.length) { this.screens = new Screens(this.world!, this.ground!, this.o.people ?? fromSite, () => { this.dirty = 3; }, isHome(this.o.sources.map((s) => s.name ?? ""), this.o.sources.map((s) => s.meta), this.world!.care)); this.scene.add(this.screens.root); }
     this.mirror?.dispose(); this.mirror = null; if (!this.world!.blocks.some((b) => b.kind === "mirror")) return; teachSpot(); this.mirror = new Mirror(this.o.renderer, this.scene, this.world!, this.ground!, this.best === 1); if (!this.mirror.any) { this.mirror.dispose(); this.mirror = null; } }
   private isTechnical(w: World) { return w.blocks.some((b) => b.kind === "concrete" || b.kind === "steel" || b.kind === "mep"); }
   private veil(l: Block[]) { for (const b of l) { const m = this.fin.veil.get(b.kind); if (!m || b.barrier) continue; const mesh = new THREE.Mesh(b.geometry, m); mesh.visible = false; mesh.matrixAutoUpdate = false; mesh.renderOrder = 2; this.scene.add(mesh); this.veils.push({ mesh, box: b.box }); } }
@@ -632,7 +633,7 @@ export class Visit {
   /** Views chosen in the merger, as moments to photograph. */
   framed(l: PhotoView[]): Moment[] {
     const o = this.o.origin; return l.map((v, i) => { const p = new THREE.Vector3(...v.p).add(o), d = new THREE.Vector3(...v.alvo).add(o).sub(p).normalize(), b = v.corte;
-      return { id: i, mine: true, chosen: true, score: 0, p, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))), fov: v.campo, aspect: v.quadro ?? 16 / 9, look: this.looks(), ...(v.notas?.length ? { notes: v.notas, high: v.alto ?? 800 } : {}), sun: this.sunDir.clone(), people: [], thumb: "", ...(v.foto ? { shot: Promise.resolve(v.foto) } : {}), ...(b ? { cut: { min: [b.min[0] + o.x, b.min[2] + o.y, o.z - b.max[1]], max: [b.max[0] + o.x, b.max[2] + o.y, o.z - b.min[1]], ...(b.faces ? { faces: b.faces.map(([x, y, z, d]): [number, number, number, number] => [x, z, -y, d - x * o.x - z * o.y + y * o.z]) } : {}) } } : {}) }; });
+      return { id: i, mine: true, chosen: true, score: 0, p, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))), fov: v.campo, aspect: v.quadro ?? 16 / 9, look: this.looks(), ...(v.notas?.length ? { notes: v.notas, high: v.alto ?? 800 } : {}), sun: this.sunDir.clone(), people: [], screens: this.screens?.now(p) ?? [], thumb: "", ...(v.foto ? { shot: Promise.resolve(v.foto) } : {}), ...(b ? { cut: { min: [b.min[0] + o.x, b.min[2] + o.y, o.z - b.max[1]], max: [b.max[0] + o.x, b.max[2] + o.y, o.z - b.min[1]], ...(b.faces ? { faces: b.faces.map(([x, y, z, d]): [number, number, number, number] => [x, z, -y, d - x * o.x - z * o.y + y * o.z]) } : {}) } } : {}) }; });
   }
   /** The same view, seen by several people of one link, is calculated once: what tells it apart, and the finishes in use. */
   async sameViews(l: Moment[]): Promise<{ grupo: string; det: ViewKey[] }> {
@@ -674,7 +675,7 @@ export class Visit {
     const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !(this.remote && (this.remote.ride || this.remote.top !== undefined)) && this.xk === (this.ui.xray ? 1 : 0), hand = this.aim1, tour = !hand && this.aim2 && !!this.orbit; this.aim2 = false; if (!this.ground || (!hand && !tour && (!walking || this.sit || !["walk", "tour", "follow"].includes(this.ui.mode)))) return;
     // Google's city is on the screen only: the picture that is kept is drawn again without it, and the screen put back at once.
     const el = this.o.renderer.domElement, draw = () => { if (this.composer && this.ao) this.composer.render(0); else this.o.renderer.render(this.scene, this.camera); this.notes.draw(); }; let bare = false; const clean = () => { if (!bare && this.city?.mode === "photo" && this.city.state === "on") { bare = true; this.city.hide(true); draw(); } return el; };
-    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: c.position, yaw: c.rotation.y, pitch: c.rotation.x, fov: c.fov, me: !!this.avatar?.root.visible, look: this.looks(), doors: this.world!.doors.flatMap((x, i): [number, number, number][] => (x.open > 0 ? [[i, x.open, x.side]] : [])), notes: this.notes.seen, high: this.h, ...(this.fin.lens.uR.value > 0.05 ? { xray: { c: this.fin.lens.uC.value.toArray(), r: this.fin.lens.uR.value, ...(this.soil ? { soil: this.soil.position.y } : {}) } } : {}), sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => [...(this.avatar?.posed() ? [this.avatar.posed()!] : []), ...(this.pals?.posed() ?? []), ...(cr?.posed() ?? [])], get canvas() { return clean(); } };
+    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: c.position, yaw: c.rotation.y, pitch: c.rotation.x, fov: c.fov, me: !!this.avatar?.root.visible, look: this.looks(), doors: this.world!.doors.flatMap((x, i): [number, number, number][] => (x.open > 0 ? [[i, x.open, x.side]] : [])), notes: this.notes.seen, high: this.h, ...(this.fin.lens.uR.value > 0.05 ? { xray: { c: this.fin.lens.uC.value.toArray(), r: this.fin.lens.uR.value, ...(this.soil ? { soil: this.soil.position.y } : {}) } } : {}), sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, screens: () => this.screens?.now(this.camera.position) ?? [], posed: () => [...(this.avatar?.posed() ? [this.avatar.posed()!] : []), ...(this.pals?.posed() ?? []), ...(cr?.posed() ?? [])], get canvas() { return clean(); } };
     const top = this.fin.lens.uT.value, cut = top < NONE ? { min: [-1e5, -1e5, -1e5] as [number, number, number], max: [1e5, top, 1e5] as [number, number, number] } : undefined;
     if (hand) { this.aim1 = false; this.moments.add(s, cut); } else if (tour) this.moments.view(s, cut); else this.moments.watch(now, s);
     if (bare) { this.city!.hide(false); draw(); }

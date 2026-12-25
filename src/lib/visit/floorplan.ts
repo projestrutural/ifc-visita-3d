@@ -19,7 +19,7 @@ export async function drawFloor(w: World, storey: number, name: string, y: numbe
   const roof = !!w.storeys[storey]?.roof, tol = roof ? 1 : 0.35; // roofs slope, and only their parapets stand up
   const turn = { cos: front.z, sin: -front.x }; // the front looks down the page
   const lv: Levels = roof ? { at: () => y, low: y, high: y } : await levels(w, y, alive); if (!alive()) return null;
-  const walls: number[] = [], panes: number[] = [], things: number[] = [], floor: number[] = [];
+  const at = y, walls: number[] = [], panes: number[] = [], things: number[] = [], floor: number[] = [];
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, t = performance.now();
   const grow = (u: number, v: number) => { u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); };
   for (const b of w.blocks) {
@@ -31,7 +31,7 @@ export async function drawFloor(w: World, storey: number, name: string, y: numbe
     for (let i = 0; i < I.length; i += 3) {
       const a = I[i]! * 3, c = I[i + 1]! * 3, d = I[i + 2]! * 3, ya = P[a + 1]!, yc = P[c + 1]!, yd = P[d + 1]!;
       if (ground) {
-        if (N[a + 1]! < 0.5) continue; const y = lv.at((P[a]! + P[c]! + P[d]!) / 3, (P[a + 2]! + P[c + 2]! + P[d + 2]!) / 3); if (Math.abs(ya - y) > tol || Math.abs(yc - y) > tol || Math.abs(yd - y) > tol) continue;
+        if (N[a + 1]! < 0.5) continue; const y = lv.at((P[a]! + P[c]! + P[d]!) / 3, (P[a + 2]! + P[c + 2]! + P[d + 2]!) / 3); if (Math.max(Math.abs(ya - y), Math.abs(yc - y), Math.abs(yd - y)) > tol && Math.max(Math.abs(ya - at), Math.abs(yc - at), Math.abs(yd - at)) > tol) continue; // a large triangle has its middle over a void or a stair, with another level
         for (const q of [a, c, d]) { const [u, v] = toPlan(turn, P[q]!, P[q + 2]!); floor.push(u, v); grow(u, v); }
       } else {
         if (Math.min(ya, yc, yd) > lv.high + over || Math.max(ya, yc, yd) < lv.low + over) continue; const cut = over + (lv.low === lv.high ? y : lv.at((P[a]! + P[c]! + P[d]!) / 3, (P[a + 2]! + P[c + 2]! + P[d + 2]!) / 3)), up = (ya > cut ? 1 : 0) + (yc > cut ? 1 : 0) + (yd > cut ? 1 : 0); if (up === 0 || up === 3) continue;

@@ -864,18 +864,18 @@ export class Viewer {
   }
 
   /** Opens the visit over this view. `meta` and `off` come from the app: what each element is and what was switched off. */
-  async startVisit(input: HTMLElement, list: { id: string; meta: ElementMeta[]; off: Set<number>; hints?: DoorHints; layer?: Layer }[], o: Pick<VisitOptions, "map" | "onUi" | "onState" | "start" | "following" | "site" | "people">): Promise<Visit> {
+  async startVisit(input: HTMLElement, list: { id: string; name?: string; meta: ElementMeta[]; off: Set<number>; hints?: DoorHints; layer?: Layer }[], o: Pick<VisitOptions, "map" | "onUi" | "onState" | "start" | "following" | "site" | "people">): Promise<Visit> {
     const { Visit: V } = await import("./lib/visit/visit");
     this.endVisit();
-    const sources = list.flatMap((x) => { const model = this.model(x.id); return model?.object.visible ? [{ id: x.id, model, meta: x.meta, hidden: x.off, hints: x.hints, layer: x.layer }] : []; });
+    const sources = list.flatMap((x) => { const model = this.model(x.id); return model?.object.visible ? [{ id: x.id, name: x.name, model, meta: x.meta, hidden: x.off, hints: x.hints, layer: x.layer }] : []; });
     this.fly = null; this.controls.enabled = false; this.cube.root.style.display = "none";
     this.visit = new V({ renderer: this.renderer, host: this.host, sources, origin: (this.origin ?? new THREE.Vector3()).clone(), from: { position: this.camera.position.clone(), target: this.controls.target.clone() }, ...o }, input);
     void this.visit.start();
     return this.visit;
   }
   /** Models opened during the visit join it. */
-  async growVisit(list: { id: string; meta: ElementMeta[]; off: Set<number>; hints?: DoorHints; layer?: Layer }[], progress: (pct: number) => void): Promise<boolean> {
-    const sources = list.flatMap((x) => { const model = this.model(x.id); return model ? [{ id: x.id, model, meta: x.meta, hidden: x.off, hints: x.hints, layer: x.layer }] : []; });
+  async growVisit(list: { id: string; name?: string; meta: ElementMeta[]; off: Set<number>; hints?: DoorHints; layer?: Layer }[], progress: (pct: number) => void): Promise<boolean> {
+    const sources = list.flatMap((x) => { const model = this.model(x.id); return model ? [{ id: x.id, name: x.name, model, meta: x.meta, hidden: x.off, hints: x.hints, layer: x.layer }] : []; });
     return this.visit && sources.length ? this.visit.include(sources, progress) : false;
   }
   async shrinkVisit(id: string): Promise<boolean> { return this.visit ? this.visit.exclude(id) : false; }

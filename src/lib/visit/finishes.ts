@@ -7,7 +7,7 @@ import { concreteMaps } from "./concrete";
 import type { Cloth, Slot } from "./textures";
 
 export type Kind =
-  | "wall" | "floor" | "ceiling" | "archConcrete" | "door" | "frame" | "rail" | "glass" | "roof" | "sheet" | "clay" | "furniture" | "ceramic" | "generic" | "site" | "trim" | "mirror"
+  | "wall" | "floor" | "ceiling" | "archConcrete" | "door" | "frame" | "rail" | "glass" | "roof" | "sheet" | "clay" | "furniture" | "ceramic" | "generic" | "site" | "trim" | "mirror" | "water"
   | "concrete" | "steel" | "mep";
 export type Layer = "arch" | "struct" | "mep";
 export type FloorFinish = "porcelain" | "porcelainGrey" | "marble" | "granite" | "wood" | "woodDark" | "herringbone" | "cement" | "vinyl" | "carpet";
@@ -108,6 +108,7 @@ export const visitShows = (type: string, layer: Layer) => SHOW_ANYWAY.has(type) 
 export function kindOf(m: ElementMeta, model: Layer, structured = false, /** an architectural model is there too: it brings the real doors and windows */ dressed = false): Kind | null {
   const t = m.type, n = `${m.name ?? ""} ${m.family}`.toLowerCase();
   if (SKIP.test(t)) return null;
+  if (model !== "mep" && !MEP.test(t) && /[áa]gua (da|de) (piscina|lago|espelho)|l[âa]mina d.? ?[áa]gua|\bpool water|\bwater surface/.test(n)) return "water";
   if (model === "struct") {
     if (/PLATE|MEMBER|PROXY/.test(t) && /\bbarras? (vertica|horizonta|longitudina|de a[çc]o)|vergalh|armadura|\bestribo|\brebar\b/.test(n)) return null; // reinforcement drawn as plates
     // What marks an opening in the structure must not close it as if it were concrete.
@@ -239,7 +240,7 @@ const TEX: Record<TexName, () => [THREE.Texture, number]> = {
 const LENS: Kind[] = ["mirror", "wall", "archConcrete", "ceiling", "floor", "roof", "sheet", "clay", "frame", "trim", "generic", "site"];
 
 /** Who shows when two faces share the same plane (a finish drawn over a concrete wall, say): lower numbers win, always. */
-const RANK: Record<Kind, number> = { mirror: 0, trim: 0, door: 0, frame: 0, rail: 0, glass: 0, furniture: 0, ceramic: 0, generic: 0.5, floor: 1, wall: 1.5, ceiling: 2, mep: 2.5, archConcrete: 3.5, roof: 4, sheet: 4, clay: 4, steel: 6, concrete: 6.5, site: 9 };
+const RANK: Record<Kind, number> = { mirror: 0, water: 0, trim: 0, door: 0, frame: 0, rail: 0, glass: 0, furniture: 0, ceramic: 0, generic: 0.5, floor: 1, wall: 1.5, ceiling: 2, mep: 2.5, archConcrete: 3.5, roof: 4, sheet: 4, clay: 4, steel: 6, concrete: 6.5, site: 9 };
 
 /** Everything that gives the building its looks, at one moment. */
 export interface Look { floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; door: DoorFinish; concrete: ConcreteFinish; steel: SteelFinish; palette: PaletteName; vivid: boolean; skin: Partial<Record<Slot, string>> }
@@ -268,6 +269,7 @@ export class Finishes {
       frame: mk({ color: "#34373b", metalness: 0.55, roughness: 0.42 }), rail: mk({ color: "#54585d", metalness: 0.6, roughness: 0.4 }),
       glass: mk({ color: "#dcebf0", transparent: true, opacity: 0.16, roughness: 0.04, metalness: 0.1, depthWrite: false, envMapIntensity: 1.6 }),
       roof: mk({ color: "#8d8a85" }), sheet: mk({ map: this.tex("sheet"), metalness: 0.35, roughness: 0.42 }), clay: mk({ map: this.tex("clay"), roughness: 0.88 }), furniture: mk({ vertexColors: true, roughness: 0.75 }), ceramic: mk({ color: "#fafafa", roughness: 0.16 }),
+      water: mk({ color: "#3f9fc4", transparent: true, opacity: 0.5, roughness: 0.05, metalness: 0.15, depthWrite: false, envMapIntensity: 1.8 }), // seen through, and never walked on: it is not in SOLID
       generic: mk({ vertexColors: true }), site: mk({ map: this.tex("grass"), roughness: 1 }),
       trim: mk({ color: "#8b9096", metalness: 0.65, roughness: 0.35 }),
       concrete: mk({ map: this.cast.map, bumpMap: this.cast.bump, bumpScale: 1.6, roughness: 0.86 }), steel: mk({ map: this.tex("steel"), metalness: 0.75, roughness: 0.38 }),
