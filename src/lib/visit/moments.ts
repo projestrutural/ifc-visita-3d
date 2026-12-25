@@ -2,12 +2,15 @@
 // Nothing heavy is kept; the pictures are calculated later, elsewhere (packPhotos).
 import * as THREE from "three";
 import { room } from "./about-photos";
+import type { Sketch } from "../sketch";
+import type { Look } from "./finishes";
 import type { Ground } from "./ground";
 
 /** One person as posed: one 3 × 4 matrix per bone, already in the scene. */
 export interface Posed { who: string; dye: number; bones: Float32Array }
-export interface Moment { id: number; /** chosen by hand: never replaced */ mine: boolean; /** goes in the request */ chosen: boolean; score: number; p: THREE.Vector3; yaw: number; pitch: number; fov: number; /** width / height of the screen */ aspect: number; /** the visitor is in the picture, in third person */ me?: true; sun: THREE.Vector3; people: Posed[]; /** section box, in the axes of the scene */ cut?: { min: [number, number, number]; max: [number, number, number] }; /** small picture for the list */ thumb: string; /** the same view as it was on the screen, larger: goes with the request, to compare */ shot?: Promise<Blob | null> }
-export interface Scene { ground: Ground; eye: THREE.Vector3; yaw: number; pitch: number; fov: number; me: boolean; sun: THREE.Vector3; people: readonly { p: THREE.Vector3; seated: boolean }[]; /** chairs */ seats: readonly { p: THREE.Vector3 }[]; posed: () => Posed[]; canvas: HTMLCanvasElement }
+export interface Xray { c: [number, number, number]; r: number; soil?: number }
+export interface Moment { id: number; /** chosen by hand: never replaced */ mine: boolean; /** goes in the request */ chosen: boolean; score: number; p: THREE.Vector3; yaw: number; pitch: number; fov: number; /** width / height of the screen */ aspect: number; /** the visitor is in the picture, in third person */ me?: true; sun: THREE.Vector3; people: Posed[]; /** finishes in use */ look?: Look; /** doors that were not closed: which, how far and to what side */ doors?: [number, number, number][]; /** sketches and measures in sight, and the height of the screen (px) */ notes?: Sketch[]; high?: number; /** while it is packed: shutters as they were */ shapes?: Map<THREE.Object3D, Float32Array>; /** section box, in the axes of the scene */ cut?: { min: [number, number, number]; max: [number, number, number]; /** turned faces: what stays is where n·p + d ≥ 0 */ faces?: [number, number, number, number][] }; /** X-ray on: the ball where the building turns to glass, and the height of the earth seen under the ground */ xray?: Xray; /** small picture for the list */ thumb: string; /** the same view as it was on the screen, larger: goes with the request, to compare */ shot?: Promise<Blob | null> }
+export interface Scene { ground: Ground; eye: THREE.Vector3; yaw: number; pitch: number; fov: number; me: boolean; xray?: Xray; look: Look; doors: [number, number, number][]; notes: Sketch[]; high: number; sun: THREE.Vector3; people: readonly { p: THREE.Vector3; seated: boolean }[]; /** chairs */ seats: readonly { p: THREE.Vector3 }[]; posed: () => Posed[]; canvas: HTMLCanvasElement }
 
 /** Kept by themselves; the visitor chooses which ones go (at most SEND.auto). */
 const KEPT = 60;
@@ -42,7 +45,7 @@ export class Moments {
   list: Moment[] = []; /** somebody signed in and agreed (usePhotos.ts); before that nothing is captured */ on = false; /** and wants views kept by themselves, besides the ones of the camera */ auto = true; /** the person is choosing: the list stays still */ hold = false; private n = 0; private next = 0; onChange: (() => void) | null = null;
   private snap(s: Scene, score: number, mine: boolean): Moment {
     const { width, height } = s.canvas, k = 480 / Math.max(width, height), c = document.createElement("canvas"); c.width = Math.round(width * k); c.height = Math.round(height * k); c.getContext("2d")!.drawImage(s.canvas, 0, 0, c.width, c.height);
-    return { id: ++this.n, mine, chosen: room(this.list, mine), score, p: s.eye.clone(), yaw: s.yaw, pitch: s.pitch, fov: s.fov, aspect: width / height, ...(s.me ? { me: true as const } : {}), sun: s.sun.clone(), people: s.posed(), thumb: c.toDataURL("image/jpeg", 0.72), shot: wide(s.canvas) };
+    return { id: ++this.n, mine, chosen: room(this.list, mine), score, p: s.eye.clone(), yaw: s.yaw, pitch: s.pitch, fov: s.fov, aspect: width / height, ...(s.me ? { me: true as const } : {}), ...(s.xray ? { xray: s.xray } : {}), sun: s.sun.clone(), people: s.posed(), look: s.look, doors: s.doors, ...(s.notes.length ? { notes: s.notes, high: s.high } : {}), thumb: c.toDataURL("image/jpeg", 0.72), shot: wide(s.canvas) };
   }
   /** A view of the building from outside or in section, chosen by the tour itself: kept among the automatic ones, unless there is one like it. */
   view(s: Scene, cut?: Moment["cut"]) {
@@ -55,7 +58,7 @@ export class Moments {
     if (!this.on || !this.auto || this.hold || now < this.next) return; this.next = now + 450; if (Math.abs(s.pitch) > 0.3) return;
     const score = rate(s.ground, s.eye, s.yaw, s.people, s.seats); if (score < 6) return;
     const turn = (m: Moment) => Math.abs(Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw)));
-    let was = false; const like = this.list.filter((m) => m.p.distanceTo(s.eye) < APART && (turn(m) < 1.4 || m.p.distanceTo(s.eye) < 2.5));
+    let was = false; const like = this.list.filter((m) => !m.xray === !s.xray && m.p.distanceTo(s.eye) < APART && (turn(m) < 1.4 || m.p.distanceTo(s.eye) < 2.5));
     if (like.length) { if (like.some((m) => m.mine || m.score * 1.06 >= score)) return; was = like.some((m) => m.chosen); this.list = this.list.filter((m) => !like.includes(m)); }
     else if (this.list.filter((m) => !m.mine).length >= KEPT) { const low = this.list.filter((m) => !m.mine && !m.chosen).sort((a, b) => a.score - b.score)[0]; if (!low || low.score * 1.1 >= score) return; this.list = this.list.filter((m) => m !== low); }
     const m = this.snap(s, score, false); m.chosen ||= was && room(this.list, false); this.list = [...this.list, m].sort((a, b) => a.id - b.id); this.onChange?.();

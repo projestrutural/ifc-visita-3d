@@ -241,6 +241,8 @@ const LENS: Kind[] = ["mirror", "wall", "archConcrete", "ceiling", "floor", "roo
 /** Who shows when two faces share the same plane (a finish drawn over a concrete wall, say): lower numbers win, always. */
 const RANK: Record<Kind, number> = { mirror: 0, trim: 0, door: 0, frame: 0, rail: 0, glass: 0, furniture: 0, ceramic: 0, generic: 0.5, floor: 1, wall: 1.5, ceiling: 2, mep: 2.5, archConcrete: 3.5, roof: 4, sheet: 4, clay: 4, steel: 6, concrete: 6.5, site: 9 };
 
+/** Everything that gives the building its looks, at one moment. */
+export interface Look { floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; door: DoorFinish; concrete: ConcreteFinish; steel: SteelFinish; palette: PaletteName; vivid: boolean; skin: Partial<Record<Slot, string>> }
 export class Finishes {
   /** X-ray lens: a ball in front of the eyes, in scene coordinates. Inside it walls, floors and ceilings are a faint veil; outside, nothing changes. */
   /** For the sun: what the section takes away throws no shadow. */

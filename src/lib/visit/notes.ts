@@ -27,14 +27,31 @@ export class Notes {
   show(own: Sketch[], selected: string | null) {
     this.own = own; const list = [...own, ...this.extra]; this.selected = selected; for (const m of this.marks) this.drop(m); const used = new Set<string>(), r = this.o.renderer.domElement, before = new Map(this.marks.map((m) => [m.sk.id, m.seen]));
     this.marks = list.map((sk) => {
-      const group = new THREE.Group(); group.position.copy(this.o.origin); for (const k of buildSketchObjects(group, [sk], selected, this.tex, r.clientWidth, r.clientHeight, this.o.redraw)) used.add(k);
-      const tags: Mark["tags"] = []; group.traverse((x) => { const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) m.toneMapped = false; const s = x as THREE.Sprite; if (s.isSprite && s.material.sizeAttenuation) tags.push({ s, w: s.scale.x, h: s.scale.y, em: (s.userData["em"] as number) || 8 }); });
+      const { group, tags, keys } = this.make(sk, selected, r.clientWidth, r.clientHeight); for (const k of keys) used.add(k);
       const pts = sketchPath(sk).map((p) => new THREE.Vector3(...p).add(this.o.origin)); this.scene.add(group); return { sk, group, pts, tags, seen: before.get(sk.id) ?? 0, box: new THREE.Sphere().setFromPoints(pts) };
     });
     for (const [k, t] of this.tex) if (!used.has(k)) { t.dispose(); this.tex.delete(k); }
     this.o.redraw();
   }
-  private drop(m: Mark) { m.group.removeFromParent(); m.group.traverse((x) => { const o = x as THREE.Mesh & THREE.Sprite; if (!o.isSprite) o.geometry?.dispose(); const mt = o.material as (THREE.MeshBasicMaterial & THREE.SpriteMaterial) | undefined; if (mt?.map && !o.userData["keepMap"]) mt.map.dispose(); mt?.dispose(); }); }
+  private make(sk: Sketch, selected: string | null, w: number, h: number) {
+    const group = new THREE.Group(); group.position.copy(this.o.origin); const keys = buildSketchObjects(group, [sk], selected, this.tex, w, h, this.o.redraw);
+    const tags: Mark["tags"] = []; group.traverse((x) => { const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) m.toneMapped = false; const s = x as THREE.Sprite; if (s.isSprite && s.material.sizeAttenuation) tags.push({ s, w: s.scale.x, h: s.scale.y, em: (s.userData["em"] as number) || 8 }); }); return { group, tags, keys };
+  }
+  /** Those on the screen now. */
+  get seen(): Sketch[] { return this.marks.filter((m) => m.group.visible).map((m) => m.sk); }
+  /** These ones over nothing, as they were seen from a view: `size` = screen where it was, `W` × `H` = picture wanted. */
+  async paint(l: Sketch[], v: { p: THREE.Vector3; yaw: number; pitch: number; fov: number; aspect: number }, high: number, W: number, H: number): Promise<HTMLCanvasElement> {
+    await Promise.all(l.map(async (sk) => { if (sk.kind !== "image" || !sk.image) return; const k = `${sk.id}:${sk.image.length}`; if ((this.tex.get(k)?.image as HTMLImageElement | undefined)?.width) return; const t = await new THREE.TextureLoader().loadAsync(sk.image).catch(() => null); if (t) { t.colorSpace = THREE.SRGBColorSpace; this.tex.set(k, t); } }));
+    const c = new THREE.PerspectiveCamera(v.fov, v.aspect, 0.05, 3000), scene = new THREE.Scene(), size = new THREE.Vector2(high * v.aspect, high), r = this.o.renderer; c.position.copy(v.p); c.rotation.set(v.pitch, v.yaw, 0, "YXZ"); c.updateMatrixWorld();
+    const made = l.map((sk) => ({ sk, ...this.make(sk, null, size.x, size.y) })); for (const m of made) { scene.add(m.group); this.fit(m, c, size); }
+    const rt = new THREE.WebGLRenderTarget(W, H, { samples: 4 }), was = r.getRenderTarget(), colour = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha(), shadow = r.shadowMap.needsUpdate, px = new Uint8Array(W * H * 4); r.shadowMap.needsUpdate = false;
+    r.setRenderTarget(rt); r.setClearColor(0, 0); r.clear(); r.render(scene, c); r.readRenderTargetPixels(rt, 0, 0, W, H, px); r.setRenderTarget(was); r.setClearColor(colour, alpha); r.shadowMap.needsUpdate = shadow; rt.dispose();
+    for (const m of made) this.drop(m); // linear, upside down and multiplied by the alpha: put right
+    const el = document.createElement("canvas"); el.width = W; el.height = H; const g = el.getContext("2d")!, out = g.createImageData(W, H), d = out.data, lut = Uint8Array.from({ length: 256 }, (_, i) => { const x = i / 255; return Math.round(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055)); });
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const a = ((H - 1 - y) * W + x) * 4, b = (y * W + x) * 4, q = px[a + 3]!; if (!q) continue; for (let k = 0; k < 3; k++) d[b + k] = lut[Math.min(255, Math.round((px[a + k]! * 255) / q))]!; d[b + 3] = q; }
+    g.putImageData(out, 0, 0); return el;
+  }
+  private drop(m: Pick<Mark, "group">) { m.group.removeFromParent(); m.group.traverse((x) => { const o = x as THREE.Mesh & THREE.Sprite; if (!o.isSprite) o.geometry?.dispose(); const mt = o.material as (THREE.MeshBasicMaterial & THREE.SpriteMaterial) | undefined; if (mt?.map && !o.userData["keepMap"]) mt.map.dispose(); mt?.dispose(); }); }
   /** Takes a tool (null puts it down). */
   hold(pen: Pen | null) { this.pen = pen; this.spots = []; this.hover = null; this.trace(); }
   /** Points already placed, from the shared origin. */
@@ -90,10 +107,15 @@ export class Notes {
     if (changed) this.o.redraw();
   }
   draw() {
-    if (!this.marks.length && !this.ink.children.length) return; const r = this.o.renderer, c = this.o.camera, eye = c.position, size = r.getSize(new THREE.Vector2());
-    for (const m of this.marks) if (m.group.visible) { for (const t of m.tags) { const d = V.copy(t.s.position).add(this.o.origin).distanceTo(eye), one = (2 * Math.tan((c.fov * Math.PI) / 360) * d) / size.y, k = (t.em * one * Math.max(13, Math.min(18, (t.w / t.em) / one))) / t.w; t.s.scale.set(t.w * k, t.h * k, 1); } m.group.traverse((x) => { const mt = (x as THREE.Mesh).material as LineMaterial | undefined; if (mt?.isLineMaterial) mt.resolution.copy(size); }); }
-    for (const x of this.ink.children) { const k = x.userData["dot"] as number | undefined; if (k) x.scale.setScalar(Math.max(0.006, k * x.position.distanceTo(eye))); }
-    const auto = r.autoClear, target = r.getRenderTarget(), shadow = r.shadowMap.needsUpdate; r.autoClear = false; r.shadowMap.needsUpdate = false; r.setRenderTarget(null); r.render(this.scene, c); r.setRenderTarget(target); r.autoClear = auto; r.shadowMap.needsUpdate = shadow;
+    if (!this.marks.length && !this.ink.children.length) return; const r = this.o.renderer, c = this.o.camera, size = r.getSize(new THREE.Vector2());
+    for (const m of this.marks) if (m.group.visible) this.fit(m, c, size);
+    this.print(this.scene, c);
+  }
+  /** Labels keep a readable size on the screen, and lines their width. */
+  private fit(m: Pick<Mark, "tags" | "group">, c: THREE.PerspectiveCamera, size: THREE.Vector2) { const eye = c.position; { for (const t of m.tags) { const d = V.copy(t.s.position).add(this.o.origin).distanceTo(eye), one = (2 * Math.tan((c.fov * Math.PI) / 360) * d) / size.y, k = (t.em * one * Math.max(13, Math.min(18, (t.w / t.em) / one))) / t.w; t.s.scale.set(t.w * k, t.h * k, 1); } m.group.traverse((x) => { const mt = (x as THREE.Mesh).material as LineMaterial | undefined; if (mt?.isLineMaterial) mt.resolution.copy(size); }); } }
+  private print(scene: THREE.Scene, c: THREE.PerspectiveCamera) {
+    const r = this.o.renderer, eye = c.position; for (const x of this.ink.children) { const k = x.userData["dot"] as number | undefined; if (k) x.scale.setScalar(Math.max(0.006, k * x.position.distanceTo(eye))); }
+    const auto = r.autoClear, target = r.getRenderTarget(), shadow = r.shadowMap.needsUpdate; r.autoClear = false; r.shadowMap.needsUpdate = false; r.setRenderTarget(null); r.render(scene, c); r.setRenderTarget(target); r.autoClear = auto; r.shadowMap.needsUpdate = shadow;
   }
   /** For the tests. */
   get tally() { return this.marks.map((m) => ({ id: m.sk.id, kind: m.sk.kind, seen: m.group.visible })); }

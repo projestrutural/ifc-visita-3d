@@ -11,9 +11,9 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { disciplineOf, Finishes, repaint, type ConcreteFinish, type PaletteName, type SteelFinish, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish } from "./finishes";
+import { disciplineOf, Finishes, repaint, type ConcreteFinish, type PaletteName, type SteelFinish, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish, type Look } from "./finishes";
 import { Orbit, type OrbitUi } from "./orbit";
-import { drawCaption } from "./legenda";
+import { captionSize, drawCaption, type CutLine } from "./legenda";
 import { Roam } from "./roam";
 import { NONE, Section } from "./section";
 import type { Extras } from "./tour-link";
@@ -601,36 +601,68 @@ export class Visit {
   paint(s: "floor" | "wall" | "ceiling" | "door", k: string) { this.bare(s); if (s === "door") this.leaf(k as DoorFinish); else this.finish(s === "floor" ? (k as FloorFinish) : this.ui.floor, s === "wall" ? (k as WallFinish) : this.ui.wall, s === "ceiling" ? (k as CeilingFinish) : this.ui.ceiling); }
   finish(floor: FloorFinish, wall: WallFinish, ceiling: CeilingFinish = this.ui.ceiling) { this.fin.set(floor, wall, ceiling); this.set({ floor, wall, ceiling }); this.dirty = 3; }
   leaf(door: DoorFinish) { this.fin.setDoor(door); this.set({ leaf: door }); }
+  /** The finishes in use now. */
+  looks(): Look { const u = this.ui; return { floor: u.floor, wall: u.wall, ceiling: u.ceiling, door: u.leaf, concrete: u.concrete, steel: u.steel, palette: u.palette, vivid: u.vivid, skin: { ...u.skin } }; }
+  private lookKey(l: Look) { return JSON.stringify([l.floor, l.wall, l.ceiling, l.door, l.concrete, l.steel, l.palette, l.vivid, Object.entries(l.skin).filter(([, x]) => x).sort()]); }
+  private still = false;
+  /** Puts on the finishes of each of these moments, one after the other, and then the ones of now again. The screen stays as it is meanwhile. */
+  private async dressed(l: Look[], each: (k: number, names: ReturnType<Finishes["names"]>) => Promise<void>): Promise<void> {
+    if (!l.length) return; const f = this.fin, B = this.world!.blocks; let on = this.looks(); this.still = true;
+    const put = async (to: Look) => {
+      for (const s of new Set([...Object.keys(on.skin), ...Object.keys(to.skin)]) as Set<Slot>) { const id = to.skin[s]; if (id === on.skin[s]) continue; const k = id ? await skinOf(id) : undefined; f.wear(s, k ? await weave(k).catch(() => null) : null); }
+      f.set(to.floor, to.wall, to.ceiling); f.setDoor(to.door); f.structure(to.concrete, to.steel);
+      if (to.palette !== on.palette) for (const b of B) if (b.kind === "concrete" || b.kind === "steel") repaint(b.geometry, to.palette);
+      if (to.vivid !== on.vivid) { f.vivid(to.vivid); for (const b of B) if (b.kind === "mep") b.geometry.setAttribute("color", b.geometry.userData[to.vivid ? "vivid" : "natural"] as THREE.BufferAttribute); } on = to;
+    };
+    try { for (const [k, to] of l.entries()) { await put(to); await each(k, f.names()); } } finally { await put(this.looks()); this.still = false; this.dirty = 3; }
+  }
+  /** Where the leaves of the doors were, in the scene, when a view was kept; null = out of the picture. Shutters change their shape instead. */
+  private doorsAt(m: Moment): Map<THREE.Object3D, { at: THREE.Matrix4 | null; open: number }> {
+    const D = this.world!.doors, was = D.map((x) => [x.open, x.side] as const), then = new Map((m.doors ?? D.flatMap((x, i): [number, number, number][] => (x.open > 0 ? [[i, x.open, x.side]] : []))).map(([i, o, s]) => [i, [o, s] as const])), out = new Map<THREE.Object3D, { at: THREE.Matrix4 | null; open: number }>();
+    D.forEach((x, i) => { const [o, s] = then.get(i) ?? [0, x.side]; if (o !== x.open || s !== x.side) { x.open = o; x.side = s; this.swing(x); } for (const l of x.leaves) { l.group.updateMatrixWorld(true); out.set(l.group, { at: l.whole && o > 0.5 ? null : l.group.matrixWorld.clone(), open: l.roll ? o : 0 }); } });
+    m.shapes = new Map(); D.forEach((x, i) => { if (x.leaves.some((l) => l.roll) && x.open !== was[i]![0]) for (const l of x.leaves) l.group.traverse((q) => { const g = (q as THREE.Mesh).geometry; if (g) m.shapes!.set(q, (g.getAttribute("position").array as Float32Array).slice()); }); });
+    D.forEach((x, i) => { const [o, s] = was[i]!; if (o !== x.open || s !== x.side) { x.open = o; x.side = s; this.swing(x); } for (const l of x.leaves) l.group.updateMatrixWorld(true); }); return out;
+  }
   private crowd: Crowd | null = null; private crowdAt = 0; private shove = 0;
   /** How many people live in the building. False when they could not be loaded. */
   /** What another engine needs to draw this visit: the building as it stands now, the sun and the visitor. */
   sceneParts(): SceneParts { const w = this.world!; return { root: w.root, skip: new Set(w.blocks.filter((b) => b.barrier).map((b) => b.mesh)), feet: this.feet.clone(), yaw: this.yaw, sun: this.sunDir.clone(), night: this.sunDir.y < 0.03 }; }
   async photoParts(/** the place on Earth goes along */ local = true): Promise<PhotoParts> { const near = await this.city?.neighbours(), n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); const spot = !local ? null : this.o.map || (this.city && this.city.mode !== "none") ? this.spotAt : null; // coordinates written in the IFC alone are often those of the template
-    return { ...this.sceneParts(), ...n, where: spot ? (m) => onEarth(spot, this.o.origin, m.p, m.yaw) : undefined, storeyOf: (m) => { const f = this.floorOf(m); return f.inside ? f.name : null; }, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [])] }; } // a structure by itself stands on a plain floor, with its foundations in sight
+    return { ...this.sceneParts(), ...n, leaves: this.world!.doors.flatMap((x) => x.leaves.map((q) => q.group)), doorsAt: (m) => this.doorsAt(m), lookKey: (m) => this.lookKey(m.look ?? this.looks()), dressed: (l, f) => this.dressed(l, f), where: spot ? (m) => onEarth(spot, this.o.origin, m.p, m.yaw) : undefined, storeyOf: (m) => { const k = this.cutOf(m).floor; if (k >= 0) return plain(this.world!.storeys[k]!.name); const f = this.floorOf(m); return f.inside && !m.cut ? f.name : null; }, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [])] }; } // a structure by itself stands on a plain floor, with its foundations in sight
   /** Views chosen in the merger, as moments to photograph. */
   framed(l: PhotoView[]): Moment[] {
     const o = this.o.origin; return l.map((v, i) => { const p = new THREE.Vector3(...v.p).add(o), d = new THREE.Vector3(...v.alvo).add(o).sub(p).normalize(), b = v.corte;
-      return { id: i, mine: true, chosen: true, score: 0, p, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))), fov: v.campo, aspect: v.quadro ?? 16 / 9, sun: this.sunDir.clone(), people: [], thumb: "", ...(v.foto ? { shot: Promise.resolve(v.foto) } : {}), ...(b ? { cut: { min: [b.min[0] + o.x, b.min[2] + o.y, o.z - b.max[1]], max: [b.max[0] + o.x, b.max[2] + o.y, o.z - b.min[1]] } } : {}) }; });
+      return { id: i, mine: true, chosen: true, score: 0, p, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))), fov: v.campo, aspect: v.quadro ?? 16 / 9, look: this.looks(), ...(v.notas?.length ? { notes: v.notas, high: v.alto ?? 800 } : {}), sun: this.sunDir.clone(), people: [], thumb: "", ...(v.foto ? { shot: Promise.resolve(v.foto) } : {}), ...(b ? { cut: { min: [b.min[0] + o.x, b.min[2] + o.y, o.z - b.max[1]], max: [b.max[0] + o.x, b.max[2] + o.y, o.z - b.min[1]], ...(b.faces ? { faces: b.faces.map(([x, y, z, d]): [number, number, number, number] => [x, z, -y, d - x * o.x - z * o.y + y * o.z]) } : {}) } } : {}) }; });
   }
   /** The same view, seen by several people of one link, is calculated once: what tells it apart, and the finishes in use. */
   async sameViews(l: Moment[]): Promise<{ grupo: string; det: ViewKey[] }> {
-    const o = this.o.origin, u = this.ui, r = (n: number) => Math.round(n * 1000) / 1000, look = [2, u.floor, u.wall, u.ceiling, u.leaf, u.concrete, u.steel, u.palette, u.vivid, Object.entries(u.skin).sort(), u.crowd === "none", !!this.city && this.city.mode !== "none", this.world!.original];
-    const grupo = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(look))))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    const o = this.o.origin, r = (n: number) => Math.round(n * 1000) / 1000, look = [3, !!this.city && this.city.mode !== "none", this.world!.original];
+    const sum = async (x: unknown) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(x))))].map((b) => b.toString(16).padStart(2, "0")).join(""), grupo = await sum(look);
+    // Finishes, doors standing open near by and whether there are people: as they were when each view was kept.
+    const state = await Promise.all(l.map(async (m) => (await sum([m.look && this.lookKey(m.look), (m.doors ?? []).filter(([i, k]) => k > 0.3 && this.world!.doors[i]!.center.distanceTo(m.p) < 14).map(([i, , side]) => [i, side]), m.people.length > (m.me ? 1 : 0), m.cut?.faces?.map((x) => x.map((y) => Math.round(y * 100))) ?? 0])).slice(0, 10)));
     // The format of the screen tells views apart; nobody else has the visitor's own person in the picture.
-    const frame = (m: Moment) => { const q = m.mine ? 50 : 8, f = Math.round(Math.log(m.aspect) * q); return `${f === Math.round(Math.log(16 / 9) * q) ? "" : `|q${f}`}${m.me ? `|${crypto.randomUUID().slice(0, 13)}` : ""}`; };
-    return { grupo, det: l.map((m) => ({ p: [r(m.p.x - o.x), r(m.p.y - o.y), r(m.p.z - o.z)], giro: r(m.yaw), olhar: r(m.pitch), campo: r(m.fov), sol: [r(m.sun.x), r(m.sun.y), r(m.sun.z)], corte: (m.cut ? JSON.stringify([m.cut.min, m.cut.max].map((c) => [c[0] - o.x, c[1] - o.y, c[2] - o.z].map((x) => (Math.abs(x) > 9e4 ? 9e4 : Math.round(x * 100) / 100)))) : "") + frame(m), mao: m.mine })) };
+    const frame = (m: Moment, i: number) => { const q = m.mine ? 50 : 8, f = Math.round(Math.log(m.aspect) * q); return `|a${state[i]}${m.xray ? `|x${Math.round(m.xray.r * 5)}` : ""}${f === Math.round(Math.log(16 / 9) * q) ? "" : `|q${f}`}${m.me ? `|${crypto.randomUUID().slice(0, 13)}` : ""}`; };
+    return { grupo, det: l.map((m, i) => ({ p: [r(m.p.x - o.x), r(m.p.y - o.y), r(m.p.z - o.z)], giro: r(m.yaw), olhar: r(m.pitch), campo: r(m.fov), sol: [r(m.sun.x), r(m.sun.y), r(m.sun.z)], corte: (m.cut ? JSON.stringify([m.cut.min, m.cut.max].map((c) => [c[0] - o.x, c[1] - o.y, c[2] - o.z].map((x) => (Math.abs(x) > 9e4 ? 9e4 : Math.round(x * 100) / 100)))) : "") + frame(m, i), mao: m.mine })) };
   }
   /** Where a view was taken: inside the building or not, and the storey (outside, the one at the ground). */
   private floorOf(m: Moment): { inside: boolean; at: number; name: string } {
     const w = this.world!, S = w.storeys, g = this.ground!, h = g.height(m.p.x, m.p.y - 1, m.p.z, 3), inside = h !== null && g.covered(new THREE.Vector3(m.p.x, h, m.p.z)), y = inside ? h! : w.groundY;
     const at = S.length ? S.reduce((b, x, i) => (Math.abs(x.y - y) < Math.abs(S[b]!.y - y) ? i : b), 0) : -1; return { inside: inside && at >= 0, at, name: at >= 0 ? plain(S[at]!.name) : "" };
   }
+  /** What the section box of a view cuts: the storey in sight from above, and the upright sides that go through the building. */
+  private cutOf(m: Moment): { floor: number; lines: (y: number) => CutLine[] } {
+    const c = m.cut, B = this.world!.box, S = this.world!.storeys; if (!c) return { floor: -1, lines: () => [] };
+    const F = c.faces ?? ([0, 1, 2] as const).flatMap((k): [number, number, number, number][] => { const n = (s: number): [number, number, number] => [k === 0 ? s : 0, k === 1 ? s : 0, k === 2 ? s : 0]; return [[...n(1), -c.min[k]], [...n(-1), c.max[k]]]; }), mid = B.getCenter(new THREE.Vector3());
+    const tops = F.filter((f) => f[1] < -0.7).map((f) => (f[3] + f[0] * mid.x + f[2] * mid.z) / -f[1]), top = Math.min(...tops); let floor = -1; if (top < B.max.y - 0.3) S.forEach((s, i) => { if (s.y <= top - 0.4 && (floor < 0 || s.y > S[floor]!.y)) floor = i; });
+    return { floor, lines: (y) => F.filter((f) => Math.abs(f[1]) <= 0.7).map((f): CutLine => [f[0], f[2], f[3] + f[1] * (y + 1.2)]).filter(([a, b, d]) => [B.min.x, B.max.x].some((x) => [B.min.z, B.max.z].some((z) => a * x + b * z + d < -0.3))) };
+  }
   /** What was asked to be written on these views, drawn over nothing. */
   async captions(l: Moment[], o: Extras | undefined, name: string): Promise<(Blob | null)[]> {
-    const w = this.world; const credit = (await this.city?.neighbours()) ? "Prédios vizinhos © colaboradores do OpenStreetMap" : ""; o ??= { nome: false, mapa: false, pavimento: false }; if (!w || !this.ground || !(o.nome || o.mapa || o.pavimento || credit)) return []; const out: (Blob | null)[] = [];
+    const w = this.world; const credit = (await this.city?.neighbours()) ? "Prédios vizinhos © colaboradores do OpenStreetMap" : ""; o ??= { nome: false, mapa: false, pavimento: false }; if (!w || !this.ground || !(o.nome || o.mapa || o.pavimento || o.notas || credit)) return []; const out: (Blob | null)[] = [];
     for (const m of l) {
-      const { inside, at, name: floor } = this.floorOf(m);
-      out.push(await drawCaption({ name, credit: m.cut ? "" : credit, storey: inside ? floor : null, plan: o.mapa && at >= 0 ? await this.floorPlan(at) : null, at: { x: m.p.x, z: m.p.z, yaw: m.yaw, fov: m.fov, aspect: m.aspect } }, o));
+      const { inside, at: here, name: floor } = this.floorOf(m), cut = this.cutOf(m), at = cut.floor >= 0 ? cut.floor : here;
+      const [W, H] = captionSize(m.aspect), notes = o.notas && m.notes?.length ? await this.notes.paint(m.notes, m, m.high ?? 800, W, H) : null;
+      out.push(await drawCaption({ name, notes, credit: m.cut ? "" : credit, storey: inside && !m.cut ? floor : null, cuts: at >= 0 ? cut.lines(w.storeys[at]!.y) : [], planOf: cut.floor >= 0 ? plain(w.storeys[cut.floor]!.name) : null, plan: o.mapa && at >= 0 ? await this.floorPlan(at) : null, at: { x: m.p.x, z: m.p.z, yaw: m.yaw, pitch: m.pitch, fov: m.fov, aspect: m.aspect } }, o));
     }
     return out;
   }
@@ -639,10 +671,10 @@ export class Visit {
   /** Keeps the view of now too. */
   keepView() { this.aim1 = true; this.dirty = 3; }
   private album(now: number) {
-    const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !(this.remote && (this.remote.ride || this.remote.top !== undefined)) && this.xk === 0 && !this.ui.xray, hand = this.aim1, tour = !hand && this.aim2 && !!this.orbit; this.aim2 = false; if (!this.ground || (!hand && !tour && (!walking || this.sit || !["walk", "tour", "follow"].includes(this.ui.mode)))) return;
+    const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !(this.remote && (this.remote.ride || this.remote.top !== undefined)) && this.xk === (this.ui.xray ? 1 : 0), hand = this.aim1, tour = !hand && this.aim2 && !!this.orbit; this.aim2 = false; if (!this.ground || (!hand && !tour && (!walking || this.sit || !["walk", "tour", "follow"].includes(this.ui.mode)))) return;
     // Google's city is on the screen only: the picture that is kept is drawn again without it, and the screen put back at once.
-    const el = this.o.renderer.domElement, draw = () => { if (this.composer && this.ao) this.composer.render(0); else this.o.renderer.render(this.scene, this.camera); }; let bare = false; const clean = () => { if (!bare && this.city?.mode === "photo" && this.city.state === "on") { bare = true; this.city.hide(true); draw(); } return el; };
-    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: c.position, yaw: c.rotation.y, pitch: c.rotation.x, fov: c.fov, me: !!this.avatar?.root.visible, sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => [...(this.avatar?.posed() ? [this.avatar.posed()!] : []), ...(this.pals?.posed() ?? []), ...(cr?.posed() ?? [])], get canvas() { return clean(); } };
+    const el = this.o.renderer.domElement, draw = () => { if (this.composer && this.ao) this.composer.render(0); else this.o.renderer.render(this.scene, this.camera); this.notes.draw(); }; let bare = false; const clean = () => { if (!bare && this.city?.mode === "photo" && this.city.state === "on") { bare = true; this.city.hide(true); draw(); } return el; };
+    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: c.position, yaw: c.rotation.y, pitch: c.rotation.x, fov: c.fov, me: !!this.avatar?.root.visible, look: this.looks(), doors: this.world!.doors.flatMap((x, i): [number, number, number][] => (x.open > 0 ? [[i, x.open, x.side]] : [])), notes: this.notes.seen, high: this.h, ...(this.fin.lens.uR.value > 0.05 ? { xray: { c: this.fin.lens.uC.value.toArray(), r: this.fin.lens.uR.value, ...(this.soil ? { soil: this.soil.position.y } : {}) } } : {}), sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => [...(this.avatar?.posed() ? [this.avatar.posed()!] : []), ...(this.pals?.posed() ?? []), ...(cr?.posed() ?? [])], get canvas() { return clean(); } };
     const top = this.fin.lens.uT.value, cut = top < NONE ? { min: [-1e5, -1e5, -1e5] as [number, number, number], max: [1e5, top, 1e5] as [number, number, number] } : undefined;
     if (hand) { this.aim1 = false; this.moments.add(s, cut); } else if (tour) this.moments.view(s, cut); else this.moments.watch(now, s);
     if (bare) { this.city!.hide(false); draw(); }
@@ -1055,13 +1087,14 @@ export class Visit {
     if (!this.dirty && now - this.idle > 60) { this.idle = now; this.ground.warm(this.camera.position, 22); }
     if (this.dirty) this.idle = now + 200;
     if (this.envDue && now >= this.envDue) { this.envDue = 0; this.bakeEnv(); this.dirty = 3; }
+    if (this.still) return; // finishes of other moments are on, only to be written down
     this.share(now); this.tellPose(now); this.notes.tick(this.dirty > 0);
     if (this.dirty <= 0) return;
     this.dirty--;
     if (this.mirror) { this.mirror.shine(this.sunDir, this.sun); }
     this.cast(); if (this.mirror && glass) this.mirror.take(this.level, me);
     if (this.composer && this.ao) { this.ao.enabled = this.xk < 0.02; this.composer.render(dt); } else this.o.renderer.render(this.scene, this.camera);
-    this.album(now); this.notes.draw();
+    this.notes.draw(); this.album(now);
     if (this.lent.length) { for (const b of this.lent) if ((b.miss ?? 0) >= BLIND) b.mesh.visible = false; this.lent.length = 0; }
     this.tune(gap);
   }
@@ -1420,13 +1453,13 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
       if (this.crowd && !this.ui.xray && !x.lift && (want ? x.open === 0 && guest && !x.hold && !x.auto : true) && this.crowd.inWay(x, want ? guest : undefined)) { x.stuck = (x.stuck ?? 0) + dt; if (x.stuck < (want ? 2 : 20)) return; } else x.stuck = 0; // the leaf does not go through people
       if (want && !x.lift) this.stepBack(x, dt);
       x.open = want ? Math.min(1, x.open + dt * (roll ? 0.62 : 1.9)) : Math.max(0, x.open - dt * (roll ? 0.5 : 1.6)); moved = true;
-      for (const l of x.leaves) { const e = ease(x.open); if (l.slide) { l.home ??= l.group.position.clone(); l.group.position.copy(l.home).addScaledVector(l.slide, e); } else if (l.roll) { for (const p of l.roll.parts) { for (let i = 0; i < p.y.length; i++) p.at.setY(i, Math.min(l.roll.top, p.y[i]! + x.open * l.roll.rise)); p.at.needsUpdate = true; } } else if (l.flap) l.group.quaternion.setFromAxisAngle(l.flap, e * (x.gate ? 1.5 : 1.66)); else if (l.rest !== undefined) l.group.rotation.y = l.rest * (1 - e); else if (!l.whole) l.group.rotation.y = e * 1.5 * l.sign * x.side; }
+      this.swing(x);
       if (x.open === 0 || x.open === 1) this.shadowAt.x = 1e9;
     });
     if (moved) this.dirty = 3;
-    const a = this.hands && !this.ui.xray && !this.ride && !this.near && this.ui.mode === "walk" ? this.doorAhead() : null, say = a ? (a.gate ? (a.hold || a.auto ? "block" : "free") : a.flap ? (a.hold || a.auto ? "lower" : "raise") : a.hold || a.auto ? "close" : "open") : null;
-    if (say !== this.ui.door) this.set({ door: say });
   }
+  /** Leaves where `open` and `side` say. */
+  private swing(x: Door) { for (const l of x.leaves) { const e = ease(x.open); if (l.slide) { l.home ??= l.group.position.clone(); l.group.position.copy(l.home).addScaledVector(l.slide, e); } else if (l.roll) { for (const p of l.roll.parts) { for (let i = 0; i < p.y.length; i++) p.at.setY(i, Math.min(l.roll.top, p.y[i]! + x.open * l.roll.rise)); p.at.needsUpdate = true; } } else if (l.flap) l.group.quaternion.setFromAxisAngle(l.flap, e * (x.gate ? 1.5 : 1.66)); else if (l.rest !== undefined) l.group.rotation.y = l.rest * (1 - e); else if (!l.whole) l.group.rotation.y = e * 1.5 * l.sign * x.side; } }
 
   private people3d: PeopleShadows | null = null; private litAt = 0;
   /** People throw their own shadow in the sun, whatever they are doing. */
