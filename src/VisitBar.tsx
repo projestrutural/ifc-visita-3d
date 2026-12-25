@@ -21,7 +21,7 @@ const P: Record<string, string> = {
   city: "M3 21h18M5 21V9h6v12M11 21V4h8v17M8 12.5v.01M8 16.5v.01M14 8v.01M16.5 8v.01M14 12v.01M16.5 12v.01M14 16v.01M16.5 16v.01",
   drone: "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM10.5 10.5L6 6M13.5 10.5L18 6M10.5 13.5L6 18M13.5 13.5L18 18M5.5 3a2.5 2.5 0 1 0 0 5M18.5 3a2.5 2.5 0 1 1 0 5M5.5 21a2.5 2.5 0 1 1 0-5M18.5 21a2.5 2.5 0 1 0 0-5", play: "M7 4.5v15l12-7.5z", pause: "M8 5v14M16 5v14",
   pen: "M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.8zM14.5 6l3.5 3.5", ruler: "M3 16.5L16.5 3 21 7.5 7.5 21zM7 12.5l2 2M10 9.5l3 3M13 6.5l2 2",
-  chat: "M4 5h16v11H11l-4.5 4v-4H4zM8 9h8M8 12h5",
+  merger: "M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9", chat: "M4 5h16v11H11l-4.5 4v-4H4zM8 9h8M8 12h5",
   photos: "M4 8h3.5L9 5.5h6L16.5 8H20v11H4zM12 10a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6z",
   unreal: "M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5l-5.4 3 1.2-6L3.3 9.3l6.1-.7z",
   add: "M12 5v14M5 12h14", bin: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3", models: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2", level: "M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5", full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", exit: "M6 6l12 12M18 6L6 18",
@@ -40,7 +40,7 @@ function ChatBalloon({ lines, high, onOpen }: { lines: Line[]; /** above the tou
   });
   return <button ref={box} className={`v-balloon ${high ? "high" : ""}`} title="Abrir o bate-papo" onClick={onOpen}>{lines.map((l) => <span key={l.id}>{l.uid ? <><b>{l.name}</b> {l.text}</> : l.text}</span>)}</button>;
 }
-export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet, unreal, photos }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; adding?: Adding; notes?: NotesApi; /** the people of the same link */ meet?: MeetApi; /** drawn by Unreal Engine, when the merger offers it */ unreal?: UnrealApi; /** realistic pictures of the visit, sent by e-mail */ photos?: PhotoApi }) {
+export default function VisitBar({ visit, ui, title, onExit, direct, adding, notes, meet, unreal, photos }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; /** opened by a link: the way out is into IFC Merger */ direct?: boolean; adding?: Adding; notes?: NotesApi; /** the people of the same link */ meet?: MeetApi; /** drawn by Unreal Engine, when the merger offers it */ unreal?: UnrealApi; /** realistic pictures of the visit, sent by e-mail */ photos?: PhotoApi }) {
   const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | "city" | "draw" | "measure" | "chat" | "unreal" | "photos" | null>(null);
   const [note, setNote] = useState<string | null>(null), noting = open === "draw" || open === "measure";
   useEffect(() => { visit?.notes.show(notes?.world ?? [], note); }, [visit, notes?.world, note, ui?.phase === "ready"]);
@@ -177,7 +177,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet
         {ready && !follow && adding && <button aria-expanded={open === "models"} title="Adicionar ou excluir modelos IFC" onClick={() => tog("models")}><Ic n="models" /><span>Modelos</span></button>}
         {ready && meet && <button className={`v-meet ${open === "chat" ? "on" : ""}`} aria-expanded={open === "chat"} aria-label={`Bate-papo${unread ? `, ${unread} não lidas` : ""}`} title={touch ? undefined : "Tecla T abre o bate-papo"} onClick={() => tog("chat")}><Ic n="chat" /><span>Bate-papo</span>{unread > 0 ? <em>{unread}</em> : meet.people.length > 0 && <em className="here">{meet.people.length + 1}</em>}</button>}
         {ready && !!document.documentElement.requestFullscreen && <button className="v-full" onClick={full}><Ic n="full" /><span>Tela cheia</span></button>}
-        <button onClick={onExit}><Ic n="exit" /><span>{follow ? "Sair do tour" : "Sair"}</span></button>
+        <button className="v-exit" title={direct ? "Abrir no IFC Merger" : undefined} aria-label={direct ? "Abrir no IFC Merger" : undefined} onClick={onExit}><Ic n={direct ? "merger" : "exit"} /><span>{direct ? "IFC Merger" : follow ? "Sair do tour" : "Sair"}</span></button>
       </div>
     </div>
   );

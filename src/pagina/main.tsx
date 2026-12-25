@@ -236,7 +236,7 @@ function App() {
           {result && !tour && <table><caption>Resultado neste aparelho</caption><tbody>{rows.map((r) => <tr key={r[0]}><th scope="row">{r[0]}</th><td>{r[1]}</td><td className={`t-${r[2]}`}>{r[2]}</td></tr>)}</tbody></table>}
           <div className="t-act">
             {ready3d.length > 0 && <button className="primary" disabled={busy || !open.length} onClick={() => setVisiting(true)}>{result ? "Visitar de novo" : tour ? "Iniciar tour" : "Visitar"}</button>}
-            {tour && <button className="t-sec" onClick={() => void goBack()}>Voltar ao IFC Merger</button>}
+            {tour && <button className="t-sec" onClick={() => void goBack()}>{tour.direct ? "Abrir no IFC Merger" : "Voltar ao IFC Merger"}</button>}
             {result && <button className="t-sec" onClick={() => void copy()}>{copied ? "Copiado" : "Copiar resultado"}</button>}
             {!wait && !INSIDE && <label className={open.length ? "t-sec" : "primary t-file"} aria-disabled={!ready}>{items.length ? "Adicionar IFC" : "Abrir arquivos IFC"}<input type="file" accept=".ifc,.IFC" multiple disabled={!ready} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} /></label>}
             {!items.length && !TOUR && <button className="t-sec" disabled={!ready} onClick={() => void sample()}>Ver um exemplo</button>}
@@ -244,7 +244,7 @@ function App() {
           {text && <textarea readOnly value={text} rows={8} onFocus={(e) => e.target.select()} aria-label="Resultado para copiar" />}
           {!items.length && <p className="t-small">Os arquivos são lidos só neste aparelho e não são enviados. Arquitetura, estrutura e instalações podem vir em arquivos separados.</p>}</>}
         </section>
-        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={INSIDE ? undefined : adding} notes={marks} meet={meet} unreal={unreal} photos={photos} /></div>}
+        {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={INSIDE ? undefined : adding} direct={tour?.direct} notes={marks} meet={meet} unreal={unreal} photos={photos} /></div>}
       </main>
     </div>
   );
