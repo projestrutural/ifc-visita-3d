@@ -751,7 +751,7 @@ export class Visit {
     const v = this, eye = () => v.head.clone(), rel = (p: THREE.Vector3) => p.clone().sub(v.o.origin), level = (y: number) => v.world!.storeys.reduce((b, x, i, l) => (Math.abs(x.y - y) < Math.abs(l[b]!.y - y) ? i : b), 0);
     const r = this.roam = new Roam({
       get ui() { return v.ui; }, touch: v.touch, storeys: v.world!.storeys, worth: (i) => v.worth(v.world!.storeys[i]!), hereAt: () => level(v.feet.y),
-      walkFrom: (n) => v.walkFrom(n), storey: (i) => v.storey(i), overfly: () => v.overfly(), people: (a) => v.people(a), person: (id) => v.person(id), behind: (on) => v.behind(on), hour: (h) => v.hour(h), paint: (a, k) => v.paint(a, k), around: (m, k) => v.around(m, k),
+      walkFrom: (n, first) => v.walkFrom(n, first), outdoors: () => !v.ground!.covered(v.feet), storey: (i) => v.storey(i), overfly: () => v.overfly(), people: (a) => v.people(a), person: (id) => v.person(id), behind: (on) => v.behind(on), hour: (h) => v.hour(h), paint: (a, k) => v.paint(a, k), around: (m, k) => v.around(m, k),
       wander: async (i) => {
         const S = v.world!.storeys[i]!, l = v.world!.doors.filter((d) => !d.closet && !d.flap && Math.abs(d.base - S.y) < 0.8 && d.center.distanceTo(v.feet) > 6), d = l[Math.floor(Math.random() * l.length)]; if (!d) return false;
         for (const k of [1.2, -1.2]) if (await r.act(() => v.dropAt(d.center.x + d.normal.x * k, d.center.z + d.normal.z * k, i))) { v.roam && v.set({ mode: "tour" }); while (v.hop || v.move) { await new Promise((ok) => setTimeout(ok, 150)); if (v.dead) return true; } return v.ground!.covered(v.feet); } return false;
@@ -764,10 +764,11 @@ export class Visit {
     this.set({ mode: "tour", roam: "" }); await r.next();
   }
   /** The rooms of the floor where the visitor is, and then up to `floors` others by stair or lift. False: nowhere to go. */
-  private async walkFrom(floors: number): Promise<boolean> {
+  private async walkFrom(floors: number, /** the opening of the tour: a few stops, with a short walk outside if there is a way out near */ first = false): Promise<boolean> {
     if (!this.ground || !this.entry) return false; const r = this.roam; this.set({ planning: true, mode: "tour" });
-    const alive = () => !this.dead && this.roam === r && this.ui.planning; let plan = await this.ground.plan(this.feet, alive); if (!alive()) return true;
-    const others = floors > 0 && plan ? this.world!.storeys.filter((x) => this.worth(x) && Math.abs(x.y - plan!.level) > 1.8).length : 0, max = others ? 3 : 5; let { legs, end } = plan ? await plan.tour(this.feet, max) : { legs: [] as THREE.Vector3[][], end: 0 }; if (!alive()) return true;
+    const alive = () => !this.dead && this.roam === r && this.ui.planning; let plan = first ? await this.ground.plan(this.feet, alive, 10, 0, Infinity, 16) : await this.ground.plan(this.feet, alive); if (!alive()) return true;
+    const out = first && plan ? plan.stroll(this.feet, (c) => !this.ground!.covered(new THREE.Vector3(c.x, c.y, c.z))) : null;
+    const others = floors > 0 && plan ? this.world!.storeys.filter((x) => this.worth(x) && Math.abs(x.y - plan!.level) > 1.8).length : 0, max = first ? (out === null ? 4 : 3) : others ? 3 : 5; let { legs, end } = plan ? await (async () => { if (out === null) return plan.tour(this.feet, max, !first); const c = plan.cells[out]!, walk = plan.path(plan.nearest(this.feet), out), r = await plan.tour(new THREE.Vector3(c.x, c.y, c.z), max, false); return walk.length > 1 ? { legs: [walk, ...r.legs], end: r.end } : plan.tour(this.feet, max, false); })() : { legs: [] as THREE.Vector3[][], end: 0 }; if (!alive()) return true;
     if (!legs.length && this.entry.p.distanceTo(this.feet) > 3) { // nowhere to go from here: on from the main door
       this.stand(this.entry.p, this.entry.yaw); plan = await this.ground.plan(this.feet, alive); if (!alive()) return true; if (plan) ({ legs, end } = await plan.tour(this.feet, max)); if (!alive()) return true;
     }

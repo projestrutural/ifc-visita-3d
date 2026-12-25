@@ -214,11 +214,11 @@ export class Ground {
   covered(p: THREE.Vector3) { return !!this.cast(new THREE.Vector3(p.x, p.y + 1.2, p.z), new THREE.Vector3(0, 1, 0), 12, this.around(p.x, p.z)); }
 
   /** Floor reachable on foot from `from`, on the same storey and under a roof; made in slices so the page keeps answering. */
-  async plan(from: THREE.Vector3, alive: () => boolean, /** milliseconds of work between pauses, and the pause: gentle while the visitor is walking */ work = 10, rest = 0, /** only this far from the start */ radius = Infinity): Promise<Plan | null> {
+  async plan(from: THREE.Vector3, alive: () => boolean, /** milliseconds of work between pauses, and the pause: gentle while the visitor is walking */ work = 10, rest = 0, /** only this far from the start */ radius = Infinity, /** metres in the open, from the building */ yard = 8): Promise<Plan | null> {
     const size = this.world.archBox.getSize(new THREE.Vector3()), C = size.x * size.z > 2500 ? 0.36 : 0.25, plan = new Plan(C, from);
     // Rooms are explored first; what lies outside waits, and only a little of it is looked at.
     const spots = new Map<string, 0 | 1 | 2>(), kind = (x: number, y: number, z: number) => { const k = `${Math.round(x)},${Math.round(z)}`; let v = spots.get(k); if (v === undefined) { const p = new THREE.Vector3(x, y, z); spots.set(k, (v = !this.covered(p) ? 0 : this.inside(p) ? 2 : 1)); } return v; }; // open sky, under a cover, indoors
-    const sky = new Map<number, number>(), reach = Math.round(8 / C); // steps taken in the open: the tour never strays far from the building
+    const sky = new Map<number, number>(), reach = Math.round(yard / C); // steps taken in the open: the tour never strays far from the building
     let queue = [plan.add(0, 0, from.y, kind(from.x, from.y, from.z) === 2)], later: number[] = [], out = 0, t = performance.now();
     while ((queue.length || later.length) && plan.cells.length < 90000) {
       if (!queue.length) { if (out > 9000) break; queue = later; later = []; }
@@ -299,6 +299,14 @@ export class Plan {
     let best: { after: number; k: number } | null = null, cost = Infinity;
     for (const [i, s] of order.slice(0, -1).entries()) { await new Promise((ok) => setTimeout(ok, rest)); const { dist } = this.flood(s); for (const k of fit) { const c = this.cells[k]!, d = dist[k]! + (Math.hypot(c.x - o.x, c.z - o.z) < 15 ? 60 : 0); if (d < cost) { cost = d; best = { after: i, k }; } } }
     return best;
+  }
+  /** A short walk along the outside, when a way out is at hand (or the visitor is already out): the square where it ends, seen from under the open sky. Null when the nearest way out is farther than `near`. */
+  stroll(from: THREE.Vector3, open: (c: Cell) => boolean, near = 12): number | null {
+    const start = this.nearest(from), ring = (from: number, go: (k: number) => boolean, max: number, hit?: (k: number) => boolean) => { const d = new Map([[from, 0]]); let q = [from]; for (let n = 1; q.length && n * this.size <= max; n++) { const w: number[] = []; for (const k of q) for (const x of this.near(k)) { if (d.has(x) || !go(x)) continue; d.set(x, n); if (hit?.(x)) return { d, x }; w.push(x); } q = w; } return { d, x: -1 }; };
+    const way = this.cells[start]!.in ? ring(start, () => true, near, (k) => !this.cells[k]!.in && this.cells[k]!.room * this.size >= 0.5).x : start; if (way < 0) return null;
+    const fit = [...ring(way, (k) => !this.cells[k]!.in, 14).d].filter(([k, n]) => n * this.size >= 4 && this.cells[k]!.room * this.size >= 0.75).sort((a, b) => b[1] - a[1]); // the farthest one: a real walk, and not a step out of the door
+    for (let i = 0; i < fit.length; i += Math.max(1, Math.floor(fit.length / 60))) if (open(this.cells[fit[i]![0]]!)) return fit[i]![0];
+    return null;
   }
   /** A walk through all the rooms, always to the nearest one left, with a short look outside. Each leg is a list of points. */
   async tour(from: THREE.Vector3, max = 12, outside = true, rest = 0): Promise<{ legs: THREE.Vector3[][]; end: number }> {
