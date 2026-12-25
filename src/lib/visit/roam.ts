@@ -48,14 +48,14 @@ export class Roam {
       await this.act(() => this.v.storey(roof)); if (this.over) return; this.stay = "roof"; this.left = 14; if (!this.sun("Na cobertura · ")) this.note("Na cobertura"); return;
     } else if (plan === "fly" || plan === "front" || plan === "cut") {
       const c = this.v.ui.city; if (c.place && c.mode === "none") { const m = c.key ? "photo" : "blocks"; this.touched.set("city", m); this.v.around(m, false); }
-      this.back(); if (this.v.ui.mode !== "fly") await this.act(() => this.v.overfly()); if (this.over) return; if (this.v.ui.mode === "fly") {
+      if (this.thirdLeft < Infinity) this.back(); if (this.v.ui.mode !== "fly") await this.act(() => this.v.overfly()); if (this.over) return; if (this.v.ui.mode === "fly") {
         this.shot = 9; if (plan === "front") { this.act(() => this.v.low()); this.stay = "front"; this.left = 26; this.note("Vistas externas", 8); return; }
         if (plan === "cut") { this.left = this.act(() => this.v.section(true)); if (this.left) { this.stay = "cut"; return; } }
         this.stay = "fly"; this.left = 24; if (!this.sun("Vista panorâmica · ")) this.note("Vista panorâmica"); return; }
     }
     if (!this.over) return this.next();
   }
-  /** Seen from behind and with some people about, from the very first step. */
+  /** Seen from behind, all along, and with some people about, from the very first step. */
   private begin() {
     const u = this.v.ui; if (!u.third) { this.touched.set("third", true); this.act(() => this.v.behind(true)); } this.thirdLeft = Infinity;
     if (u.crowd === "none") { this.touched.set("crowd", "some"); void this.v.people("some"); }
@@ -84,7 +84,7 @@ export class Roam {
       const all = { wall: WALLS, floor: FLOORS, ceiling: CEILINGS, door: DOORS }[t] as Record<string, { label: string }>, now = t === "door" ? u.leaf : u[t], k = pick(Object.keys(all).filter((x) => x !== now));
       this.touched.set(t, k); v.paint(t, k); this.note(`${{ wall: "Paredes", floor: "Piso", ceiling: "Forro", door: "Portas" }[t]}: ${all[k]!.label}`); return true;
     }
-    if (t === "who") { const p = pick(PEOPLE.filter((x) => !x.job && x.id !== u.who)); this.touched.set("who", p.id); this.thirdLeft = Math.max(3, this.thirdLeft); void v.person(p.id); this.note(`Personagem: ${p.label}`); return true; }
+    if (t === "who") { const p = pick(PEOPLE.filter((x) => !x.job && x.id !== u.who)); this.touched.set("who", p.id); if (!u.third) this.thirdLeft = 3; void v.person(p.id); this.note(`Personagem: ${p.label}`); return true; }
     const { ahead, right } = v.facing(), up = new THREE.Vector3(0, 1, 0), top = v.probe(up), low = v.probe(up.clone().negate()), high = top && low ? top.p.y - low.p.y : 0;
     if (t === "comment") { const w = v.probe(ahead); if (!w || !low) return false; const name = v.storeys[v.hereAt()]?.name ?? "", p = w.p.clone().addScaledVector(ahead, -0.05); p.y = low.p.y + 1.9;
       v.props([{ id: newSketchId(), kind: "text", color: "#2f6bff", points: [p.toArray() as [number, number, number]], text: [name, high > 1.8 && high < 9 ? `pé-direito ${f2(high, 2)} m` : ""].filter(Boolean).join(" · "), basis: { right: right.toArray() as [number, number, number], up: [0, 1, 0] }, created: new Date().toISOString() }]); this.note("Comentário no modelo"); return true; }

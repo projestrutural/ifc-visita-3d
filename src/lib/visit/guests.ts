@@ -2,6 +2,7 @@
 // for one of the inhabitants. Positions arrive a few times a second and are walked through between one and the next.
 import * as THREE from "three";
 import { Avatar, type PeopleFile } from "./avatar";
+import type { Posed } from "./moments";
 import type { Guest, GuestPose } from "./tour-link";
 
 const COLOURS = ["#1c7ed6", "#d6336c", "#2b8a3e", "#ae3ec9", "#d9480f", "#0c8599", "#5f3dc4", "#a61e4d"];
@@ -58,6 +59,8 @@ export class Guests {
     return moving;
   }
   casters(): THREE.Object3D[] { const l: THREE.Object3D[] = []; for (const g of this.all.values()) if (g.body.root.visible) { g.body.root.updateMatrixWorld(true); g.body.root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) l.push(o); }); } return l; }
+  /** Those in the picture now, for a photograph. */
+  posed(): Posed[] { return [...this.all.values()].flatMap((g) => g.body.posed() ?? []); }
   contact(k: number) { for (const g of this.all.values()) g.body.contact(k); }
   /** Seated ones, for the screens in front of them. */
   sitting() { return [...this.all.values()].filter((g) => g.on && g.k > 0.8).map((g) => ({ p: g.p })); }

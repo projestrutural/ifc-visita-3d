@@ -2,6 +2,7 @@
 // Each person is a file with mesh, skeleton and pictures; the recordings of men and women are two more. Only what is chosen is loaded.
 import * as THREE from "three";
 import { lasting } from "./finishes";
+import type { Posed } from "./moments";
 import { personOf } from "./people";
 
 type Off = Record<string, [number, number, string]>;
@@ -82,6 +83,11 @@ export function contact(): THREE.Mesh {
   const disc = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: lasting(g), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -40 })); disc.position.y = 0.012; disc.userData["noAO"] = true; return disc;
 }
 
+/** A person as it stands now: where each bone takes the skin, already in the scene. */
+export function poseOf(mesh: THREE.SkinnedMesh, who: string, dye: number): Posed {
+  const M = new THREE.Matrix4(), s = mesh.skeleton, bones = new Float32Array(s.bones.length * 12);
+  s.bones.forEach((x, i) => { const e = M.multiplyMatrices(x.matrixWorld, s.boneInverses[i]!).elements; for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) bones[i * 12 + r * 4 + c] = e[c * 4 + r]!; }); return { who, dye, bones };
+}
 export class Avatar {
   readonly root = new THREE.Group();
   private readonly body = new THREE.Group(); private mixer: THREE.AnimationMixer | null = null; private acts: Record<"idle" | "walk" | "run", THREE.AnimationAction> | null = null; private pace = { walk: 2, run: 3 };
@@ -147,6 +153,8 @@ export class Avatar {
   get ready() { return !!this.acts; }
   private look_: Look | null = null;
   private strip() { const m = this.mesh; if (!m) return; this.mixer?.stopAllAction(); this.mixer = null; this.chair = null; this.learning = ""; this.acts = null; this.head = null; this.mesh = null; m.removeFromParent(); m.skeleton.dispose(); this.look_?.dispose(); this.look_ = null; }
+  /** For a photograph; null when it is not in the picture. */
+  posed(): Posed | null { if (!this.root.visible || !this.mesh) return null; this.root.updateMatrixWorld(true); return poseOf(this.mesh, this.who, 0); }
   /** How dark the round shadow under the feet is. */
   contact(k: number) { (this.disc.material as THREE.MeshBasicMaterial).opacity = k; }
   dispose() { this.dead = true; this.strip(); this.disc.geometry.dispose(); const m = this.disc.material as THREE.MeshBasicMaterial; m.map?.dispose(); m.dispose(); this.root.removeFromParent(); }

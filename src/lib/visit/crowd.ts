@@ -3,7 +3,7 @@
 import type { Posed } from "./moments";
 import * as THREE from "three";
 import { Washrooms, type Washroom } from "./washrooms";
-import { DYES, contact, fromSite, lookOf, movesOf, SCALE, type Look, type PeopleFile } from "./avatar";
+import { DYES, contact, fromSite, lookOf, movesOf, poseOf, SCALE, type Look, type PeopleFile } from "./avatar";
 import { PEOPLE } from "./people";
 import type { Ground, Plan } from "./ground";
 import type { Door, Seat, World } from "./world";
@@ -387,12 +387,8 @@ export class Crowd {
   get folk(): readonly { p: THREE.Vector3; seated: boolean }[] { return this.people; }
   /** Everybody in the picture now, as posed, for a photograph calculated elsewhere. */
   posed(): Posed[] {
-    if (!this.root.visible) return []; const M = new THREE.Matrix4(), out: Posed[] = [];
-    for (const b of this.bodies) {
-      if (!b.busy || !b.root.visible) continue; b.root.updateMatrixWorld(true); const s = b.mesh.skeleton, bones = new Float32Array(s.bones.length * 12);
-      s.bones.forEach((x, i) => { const e = M.multiplyMatrices(x.matrixWorld, s.boneInverses[i]!).elements; for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) bones[i * 12 + r * 4 + c] = e[c * 4 + r]!; });
-      out.push({ who: PEOPLE[b.busy.who]!.id, dye: this.outfit(b.busy), bones });
-    }
+    if (!this.root.visible) return []; const out: Posed[] = [];
+    for (const b of this.bodies) if (b.busy && b.root.visible) { b.root.updateMatrixWorld(true); out.push(poseOf(b.mesh, PEOPLE[b.busy.who]!.id, this.outfit(b.busy))); }
     return out;
   }
   /** People with the same look wear other colours; a uniform is a uniform. */

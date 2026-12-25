@@ -610,13 +610,15 @@ export class Visit {
   /** Views chosen in the merger, as moments to photograph. */
   framed(l: PhotoView[]): Moment[] {
     const o = this.o.origin; return l.map((v, i) => { const p = new THREE.Vector3(...v.p).add(o), d = new THREE.Vector3(...v.alvo).add(o).sub(p).normalize(), b = v.corte;
-      return { id: i, mine: true, chosen: true, score: 0, p, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))), fov: v.campo, sun: this.sunDir.clone(), people: [], thumb: "", ...(v.foto ? { shot: Promise.resolve(v.foto) } : {}), ...(b ? { cut: { min: [b.min[0] + o.x, b.min[2] + o.y, o.z - b.max[1]], max: [b.max[0] + o.x, b.max[2] + o.y, o.z - b.min[1]] } } : {}) }; });
+      return { id: i, mine: true, chosen: true, score: 0, p, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))), fov: v.campo, aspect: v.quadro ?? 16 / 9, sun: this.sunDir.clone(), people: [], thumb: "", ...(v.foto ? { shot: Promise.resolve(v.foto) } : {}), ...(b ? { cut: { min: [b.min[0] + o.x, b.min[2] + o.y, o.z - b.max[1]], max: [b.max[0] + o.x, b.max[2] + o.y, o.z - b.min[1]] } } : {}) }; });
   }
   /** The same view, seen by several people of one link, is calculated once: what tells it apart, and the finishes in use. */
   async sameViews(l: Moment[]): Promise<{ grupo: string; det: ViewKey[] }> {
     const o = this.o.origin, u = this.ui, r = (n: number) => Math.round(n * 1000) / 1000, look = [2, u.floor, u.wall, u.ceiling, u.leaf, u.concrete, u.steel, u.palette, u.vivid, Object.entries(u.skin).sort(), u.crowd === "none", !!this.city && this.city.mode !== "none", this.world!.original];
     const grupo = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(look))))].map((x) => x.toString(16).padStart(2, "0")).join("");
-    return { grupo, det: l.map((m) => ({ p: [r(m.p.x - o.x), r(m.p.y - o.y), r(m.p.z - o.z)], giro: r(m.yaw), olhar: r(m.pitch), campo: r(m.fov), sol: [r(m.sun.x), r(m.sun.y), r(m.sun.z)], corte: m.cut ? JSON.stringify([m.cut.min, m.cut.max].map((c) => [c[0] - o.x, c[1] - o.y, c[2] - o.z].map((x) => (Math.abs(x) > 9e4 ? 9e4 : Math.round(x * 100) / 100)))) : "", mao: m.mine })) };
+    // The format of the screen tells views apart; nobody else has the visitor's own person in the picture.
+    const frame = (m: Moment) => { const q = m.mine ? 50 : 8, f = Math.round(Math.log(m.aspect) * q); return `${f === Math.round(Math.log(16 / 9) * q) ? "" : `|q${f}`}${m.me ? `|${crypto.randomUUID().slice(0, 13)}` : ""}`; };
+    return { grupo, det: l.map((m) => ({ p: [r(m.p.x - o.x), r(m.p.y - o.y), r(m.p.z - o.z)], giro: r(m.yaw), olhar: r(m.pitch), campo: r(m.fov), sol: [r(m.sun.x), r(m.sun.y), r(m.sun.z)], corte: (m.cut ? JSON.stringify([m.cut.min, m.cut.max].map((c) => [c[0] - o.x, c[1] - o.y, c[2] - o.z].map((x) => (Math.abs(x) > 9e4 ? 9e4 : Math.round(x * 100) / 100)))) : "") + frame(m), mao: m.mine })) };
   }
   /** Where a view was taken: inside the building or not, and the storey (outside, the one at the ground). */
   private floorOf(m: Moment): { inside: boolean; at: number; name: string } {
@@ -628,7 +630,7 @@ export class Visit {
     const w = this.world; const credit = (await this.city?.neighbours()) ? "Prédios vizinhos © colaboradores do OpenStreetMap" : ""; o ??= { nome: false, mapa: false, pavimento: false }; if (!w || !this.ground || !(o.nome || o.mapa || o.pavimento || credit)) return []; const out: (Blob | null)[] = [];
     for (const m of l) {
       const { inside, at, name: floor } = this.floorOf(m);
-      out.push(await drawCaption({ name, credit: m.cut ? "" : credit, storey: inside ? floor : null, plan: o.mapa && at >= 0 ? await this.floorPlan(at) : null, at: { x: m.p.x, z: m.p.z, yaw: m.yaw, fov: m.fov } }, o));
+      out.push(await drawCaption({ name, credit: m.cut ? "" : credit, storey: inside ? floor : null, plan: o.mapa && at >= 0 ? await this.floorPlan(at) : null, at: { x: m.p.x, z: m.p.z, yaw: m.yaw, fov: m.fov, aspect: m.aspect } }, o));
     }
     return out;
   }
@@ -637,12 +639,12 @@ export class Visit {
   /** Keeps the view of now too. */
   keepView() { this.aim1 = true; this.dirty = 3; }
   private album(now: number) {
-    const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !(this.remote && (this.remote.third || this.remote.ride || this.remote.top !== undefined)) && this.xk === 0 && !this.ui.xray, hand = this.aim1, tour = !hand && this.aim2 && !!this.orbit; this.aim2 = false; if (!this.ground || (!hand && !tour && (!walking || this.ui.third || this.sit || !["walk", "tour", "follow"].includes(this.ui.mode)))) return;
+    const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !(this.remote && (this.remote.ride || this.remote.top !== undefined)) && this.xk === 0 && !this.ui.xray, hand = this.aim1, tour = !hand && this.aim2 && !!this.orbit; this.aim2 = false; if (!this.ground || (!hand && !tour && (!walking || this.sit || !["walk", "tour", "follow"].includes(this.ui.mode)))) return;
     // Google's city is on the screen only: the picture that is kept is drawn again without it, and the screen put back at once.
     const el = this.o.renderer.domElement, draw = () => { if (this.composer && this.ao) this.composer.render(0); else this.o.renderer.render(this.scene, this.camera); }; let bare = false; const clean = () => { if (!bare && this.city?.mode === "photo" && this.city.state === "on") { bare = true; this.city.hide(true); draw(); } return el; };
-    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: hand || tour ? c.position : this.head,  yaw: hand ? c.rotation.y : this.yaw, pitch: hand ? c.rotation.x : this.pitch, sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => cr?.posed() ?? [], get canvas() { return clean(); } };
+    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: c.position, yaw: c.rotation.y, pitch: c.rotation.x, fov: c.fov, me: !!this.avatar?.root.visible, sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => [...(this.avatar?.posed() ? [this.avatar.posed()!] : []), ...(this.pals?.posed() ?? []), ...(cr?.posed() ?? [])], get canvas() { return clean(); } };
     const top = this.fin.lens.uT.value, cut = top < NONE ? { min: [-1e5, -1e5, -1e5] as [number, number, number], max: [1e5, top, 1e5] as [number, number, number] } : undefined;
-    if (hand) { this.aim1 = false; this.moments.add(s, Math.min(75, c.fov), cut); } else if (tour) this.moments.view(s, Math.min(75, c.fov), cut); else this.moments.watch(now, s);
+    if (hand) { this.aim1 = false; this.moments.add(s, cut); } else if (tour) this.moments.view(s, cut); else this.moments.watch(now, s);
     if (bare) { this.city!.hide(false); draw(); }
   }
   async people(amount: Amount): Promise<boolean> {
