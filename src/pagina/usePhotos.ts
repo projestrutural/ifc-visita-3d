@@ -15,7 +15,7 @@ export function usePhotos(visit: Visit | null, title: () => string): PhotoApi | 
     if (!INSIDE) return;
     const hear = (e: MessageEvent) => {
       const m = e.data as ToVisit; if (e.source !== window.parent || e.origin !== location.origin || m?.ifcTour !== 1 || m.t !== "imagens") return;
-      if (m.mostra !== undefined) { setOn(m.mostra); if (m.conta) { setUser(m.conta); setOk(agreed(m.conta)); } }
+      if (m.mostra !== undefined) { setOn(m.mostra); setUser(m.conta); setOk(agreed(m.conta)); }
       if (m.pode !== undefined) { const was = first.current; first.current = false; setUser(m.pode ? m.email : undefined); setOk(m.pode && agreed(m.email)); setS(!m.pode ? { state: "denied" } : was ? { state: "idle" } : { state: "confirm", email: m.email, width: m.largura, service: m.servico }); }
       if (m.envio !== undefined) setS((x) => ({ state: m.envio! > 100 ? "sent" : "sending", email: x.email, pct: m.envio }));
       if (m.erro) setS((x) => ({ state: "failed", email: x.email, error: m.erro }));

@@ -39,8 +39,10 @@ import { forget } from "./annexes";
 /** Everything another screen needs to show the same scene. `p` = eyes, metres in IFC axes from the shared origin. */
 export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pitch: number; hour: number; xray: boolean; floor: FloorFinish; wall: WallFinish; ceiling?: CeilingFinish; door?: DoorFinish; /** people in the building */ crowd?: Amount; /** doors standing open */ doors?: number[]; /** structure and services in vivid colours */ vivid?: boolean; palette?: PaletteName; concrete?: ConcreteFinish; steel?: SteelFinish; skin?: Partial<Record<Slot, string>>; /** cut height while moving across the plan */ top?: number; /** place, day and north, for true shadows */ sun?: SunPlace; /** seen from behind the visitor, and which person */ third?: boolean; who?: string; /** neighbourhood: kind, height, free strip and place */ city?: { m: CityMode; l: number; f: number; at: CityPlace }; /** in a lift: which, height of the cabin floor, doors 0 to 1, stop it goes to */ ride?: [number, number, number, number] }
 /** Part of the guided tour. `pass`: nothing to look at when it ends. `see`: the walls turn to glass on the way, or at the stop. `ride`: it ends in a lift. */
-interface TourLeg { p: THREE.Vector3[]; pass?: boolean; stair?: boolean; see?: "way" | "stop"; ride?: { lift: Lift; from: number; to: number } }
+interface TourLeg { /** doors on the way, worked out when it begins */ gates?: Gate[]; p: THREE.Vector3[]; pass?: boolean; stair?: boolean; see?: "way" | "stop"; ride?: { lift: Lift; from: number; to: number } }
 /** `x`: seconds of X-ray left. `done`: no more legs will come. */
+/** A door on the way: `i` = the stretch that goes through it, `stop` = how far from it to wait. */
+interface Gate { x: Door; c: THREE.Vector3; i: number; stop: number; t?: number; done?: boolean }
 interface Tour { legs: TourLeg[]; leg: number; at: number; turn: number; v: number; x: number; done: boolean }
 export interface VisitUi { /** the visitor is in a chair */ seated: boolean; /** finish of the doors */ leaf: DoorFinish; concrete: ConcreteFinish; steel: SteelFinish; /** colours of the structure by function */ palette: PaletteName; /** photographed texture in use, by element */ skin: Partial<Record<Slot, string>>; /** one on its way */ dressing: string | null; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "fly" | "follow"; /** the flight round the building */ orbit: OrbitUi | null; planning: boolean; /** the guided tour is on (it only ends when the visitor takes over), and what it is showing */ roam: string | null; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what stands around the building. `place`: its coordinates are known; `key`: there is a key for the photorealistic city; `wait`: the opening waits for it */ city: { mode: CityMode; state: City["state"]; note: string; credit: string; place: boolean; key: boolean; wait: boolean; lift: number; free: number }; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
 export interface VisitOptions { renderer: THREE.WebGLRenderer; host: HTMLElement; sources: VisitSource[]; origin: THREE.Vector3; from: { position: THREE.Vector3; target: THREE.Vector3 }; /** place and north read from the IFC */ site?: SiteHint; /** the building was put on the map in IFC Merger: the neighbourhood comes by itself */ map?: { x?: number; y?: number; zero?: number }; /** where the files of the people come from, when not from the site itself */ people?: PeopleFile; onUi: (u: VisitUi) => void; onState?: (s: VisitState) => void; start?: VisitState; following?: boolean }
@@ -740,7 +742,8 @@ export class Visit {
         const S = v.world!.storeys[i]!, l = v.world!.doors.filter((d) => !d.closet && !d.flap && Math.abs(d.base - S.y) < 0.8 && d.center.distanceTo(v.feet) > 6), d = l[Math.floor(Math.random() * l.length)]; if (!d) return false;
         for (const k of [1.2, -1.2]) if (await r.act(() => v.dropAt(d.center.x + d.normal.x * k, d.center.z + d.normal.z * k, i))) { v.roam && v.set({ mode: "tour" }); while (v.hop || v.move) { await new Promise((ok) => setTimeout(ok, 150)); if (v.dead) return true; } return v.ground!.covered(v.feet); } return false;
       },
-      probe: (dir) => { const h = v.ground?.cast(eye(), dir, 14); return h ? { p: rel(h.point), n: h.normal.clone() } : null; }, facing: () => ({ ahead: new THREE.Vector3(-Math.sin(v.yaw), 0, -Math.cos(v.yaw)), right: new THREE.Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw)) }),
+      probe: (dir, from) => { // only what is seen: finished rooms hide the structure and the services inside them
+        const g = v.ground, h = g?.cast(from ? from.clone().add(v.o.origin) : eye(), dir, 14, g.every.filter((b) => !b.barrier && b.kind !== "mep")); return h ? { p: rel(h.point), n: h.normal.clone() } : null; }, eye: () => rel(eye()), facing: () => ({ ahead: new THREE.Vector3(-Math.sin(v.yaw), 0, -Math.cos(v.yaw)), right: new THREE.Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw)) }),
       props: (l) => v.notes.lend(l), say: (t) => { if (v.roam) v.set({ roam: t }); }, spin: (dt) => { v.wantYaw += dt * 0.3; v.wantPitch += (-0.12 - v.wantPitch) * damp(2, dt); v.dirty = 3; },
     });
     this.set({ mode: "tour", roam: "" }); await r.next();
@@ -1272,11 +1275,13 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     const see = () => { if (!this.ui.xray) { this.xray(true, true); t.x = 7.5; } };
     if (step.see === "way" && t.at === 0 && t.turn <= 0) { step.see = undefined; see(); }
     if (t.turn > 0) { const s = Math.min(1, t.turn / 0.8, (6.5 - t.turn) / 0.8 + 0.05); this.wantYaw += dt * 0.62 * Math.max(0, s); this.wantPitch *= 1 - damp(2, dt); t.turn -= dt; if (t.turn <= 0) { t.leg++; t.at = 0; t.v = 0; } return; }
+    if (!step.gates) { [step.p, step.gates] = this.doorways(leg); return; }
+    const wait = this.gate(step.gates, leg, t.at, dt);
     const rest = leg.slice(t.at + 1), left = this.feet.distanceTo(rest[0] ?? this.feet) + rest.slice(1).reduce((s, p, i) => s + p.distanceTo(rest[i]!), 0);
     const target = this.ahead(leg, t.at, 1.4), a = this.aim(target, this.feet), off = Math.abs(wrap(a.yaw - this.wantYaw));
     if (left > 0.4) this.wantYaw += wrap(a.yaw - this.wantYaw) * damp(step.stair ? 3 : 1.9, dt);
     this.wantPitch += (Math.max(-0.42, Math.min(0.3, Math.atan2(target.y - this.feet.y, 1.4) * 0.6)) - this.wantPitch) * damp(2, dt);
-    t.v += (Math.min(step.stair ? 0.85 : 1.25, 0.25 + left) * (off > 1.1 ? 0.15 : 1) - t.v) * damp(2.5, dt); // turns before setting off
+    t.v += (Math.min(step.stair ? 0.85 : 1.25, 0.25 + left) * (off > 1.1 ? 0.15 : 1) * (wait ? 0 : 1) - t.v) * damp(wait ? 7 : 2.5, dt); // turns before setting off, and waits for the door to open
     const lift = this.ground!.belt(this.feet.x, this.feet.y, this.feet.z); if (lift) t.v = 0.3; // carried, standing still
     let go = t.v * dt, slope = 0; if (lift) { const d = lift.carry(this.feet.x, this.feet.z, dt, this.by); go = Math.hypot(d.x, d.z); this.sway.x += d.x; this.sway.z += d.z; this.avatar?.drift(d); }
     while (go > 0 && t.at < leg.length - 1) { const q = leg[t.at + 1]!, d = Math.hypot(q.x - this.feet.x, q.z - this.feet.z); if (d <= go + 0.01) { this.feet.x = q.x; this.feet.z = q.z; go -= d; t.at++; } else { this.feet.x += ((q.x - this.feet.x) / d) * go; this.feet.z += ((q.z - this.feet.z) / d) * go; slope = ((q.y - this.feet.y) / d) * go; go = 0; } }
@@ -1285,6 +1290,35 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     if (!step.pass) { t.turn = 6.5; if (step.see === "stop") { step.see = undefined; see(); this.notes.lend([]); this.roam && this.set({ roam: "Raio X" }); } else this.roam?.room(); return; }
     t.leg++; t.at = 0; if (step.ride) { t.v = 0; if (this.ui.xray) this.xray(false); t.x = 0; this.board(step.ride.lift, step.ride.from, step.ride.lift.stops[step.ride.to]!); }
   }
+  /** Every door on the way is walked through straight, down its middle, far enough to clear the open leaf before turning. */
+  private doorways(leg: THREE.Vector3[]): [THREE.Vector3[], Gate[]] {
+    const g = this.ground!; let l = leg.slice(); const gates: Gate[] = [], met = new Set<Door>(), up = new THREE.Vector3();
+    const open = (a: THREE.Vector3, b: THREE.Vector3) => { const d = b.clone().sub(a).setY(0), L = d.length(); if (L < 0.05) return true; d.divideScalar(L); return [-0.2, 0, 0.2].every((k) => !g.cast(up.set(a.x - d.z * k, Math.max(a.y, b.y) + 1.1, a.z + d.x * k), d, L)); };
+    for (let k = 0; k < l.length - 1; k++) for (const x of this.world!.doors) {
+      if (!x.leaves.length || x.lift || met.has(x)) continue; const a = l[k]!, b = l[k + 1]!; if (Math.abs(a.y - x.base) > 0.7) continue;
+      const n0 = (a.x - x.center.x) * x.normal.x + (a.z - x.center.z) * x.normal.z, n1 = (b.x - x.center.x) * x.normal.x + (b.z - x.center.z) * x.normal.z; if (n0 * n1 > 0 || n0 === n1) continue;
+      const c = a.clone().lerp(b, n0 / (n0 - n1)); if (Math.abs((c.x - x.center.x) * x.along.x + (c.z - x.center.z) * x.along.z) > x.width / 2 + 0.1) continue;
+      met.add(x); const s = n1 > n0 ? 1 : -1, turns = x.leaves.every((q) => !q.slide && !q.whole && !q.flap && !q.roll), w = turns ? x.width / x.leaves.length : 0, side = x.swing || (x.open > 0 ? x.side : this.side(x, a));
+      const post = (sign: number, far: number) => { for (let d = far; d >= 0.3; d -= 0.12) { const q = new THREE.Vector3(x.center.x + x.normal.x * s * sign * d, a.y, x.center.z + x.normal.z * s * sign * d), y = g.height(q.x, q.y, q.z, 0.6); if (y !== null && g.free(q.x, y, q.z, 0.2, true)) { q.y = y; return q; } } return null; };
+      const toward = w > 0 && side === -s, p = post(-1, toward ? w + 0.35 : 0.5), q = post(1, w > 0 && !toward ? w + 0.35 : 0.5); if (!p || !q) { gates.push({ x, c, i: k, stop: toward ? w + 0.3 : 0.7 }); continue; }
+      const off = (v: THREE.Vector3, sign: number) => ((v.x - x.center.x) * x.normal.x + (v.z - x.center.z) * x.normal.z) * s * sign, dp = off(p, -1), dq = off(q, 1);
+      let i = k; while (i > 0 && (off(l[i]!, -1) < dp || !open(l[i]!, p)) && k - i < 40) i--; if (!open(l[i]!, p)) i = k;
+      let j = k + 1; while (j < l.length - 1 && (off(l[j]!, 1) < dq || !open(q, l[j]!)) && j - k < 40) j++; if (!open(q, l[j]!)) j = k + 1;
+      l = [...l.slice(0, i + 1), p, q, ...l.slice(j)]; for (const o of gates) if (o.i > i) o.i = i; gates.push({ x, c: x.center.clone().setY(a.y), i: i + 1, stop: toward ? w + 0.3 : 0.7 }); k = i + 1;
+    }
+    return [l, gates];
+  }
+  /** The next door on the way opens in time; until it does, the visitor stands clear of the leaf. */
+  private gate(gates: Gate[], leg: THREE.Vector3[], at: number, dt: number): boolean {
+    this.due.clear(); let wait = false;
+    for (const o of gates) {
+      if (o.i < at || o.done) continue; let d = 0, p = this.feet; for (let i = at + 1; i <= o.i; i++) { d += p.distanceTo(leg[i]!); p = leg[i]!; } d += Math.hypot(p.x - o.c.x, p.z - o.c.z);
+      const roll = !!o.x.leaves[0]!.roll; if (d > (roll ? 3.6 : 2.6)) continue; this.due.add(o.x); if (d < 0.12) o.done = true;
+      if (d < o.stop + (roll ? 0.3 : 0) && d > 0.35 && o.x.open < (roll ? 0.95 : 0.85) && (o.t = (o.t ?? 0) + dt) < 4) wait = true;
+    }
+    return wait;
+  }
+  /** doors the tour is about to go through */ private readonly due = new Set<Door>();
   private ahead(leg: THREE.Vector3[], at: number, d: number) { let p = this.feet; for (let i = at + 1; i < leg.length; i++) { const s = p.distanceTo(leg[i]!); if (s >= d) return p.clone().lerp(leg[i]!, d / s); d -= s; p = leg[i]!; } return p.clone(); }
   private track(dt: number) {
     const L = this.remote!.ride, lf = L && this.lifts[L[0]]; // the presenter is in a lift
@@ -1357,7 +1391,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
       const near = d.subVectors(x.center, c), far = near.length(), r = this.reach(x);
       for (const l of x.leaves) l.group.visible = this.xk === 0 && (far < 45 || this.airborne) && !(l.whole && x.open > 0.5);
       const roll = !!x.leaves[0]?.roll;
-      x.auto = !remote && !x.lift && r < (roll ? 3.2 : 1.9) && (x.auto || (!this.hands && (!x.closet || (r < 1.1 && this.doorAhead() === x)))); // once open by itself, stays so until the visitor leaves
+      x.auto = !remote && !x.lift && this.tour && !this.ui.xray ? this.due.has(x) || (x.auto && r < (roll ? 3.2 : 1.9)) : !remote && !x.lift && r < (roll ? 3.2 : 1.9) && (x.auto || (!this.hands && (!x.closet || (r < 1.1 && this.doorAhead() === x)))); // once open by itself, stays so until the visitor leaves
       const pal = !x.lift && !x.closet && this.pals ? this.pals.at(x.center, x.base, (roll ? 2.4 : 1.4) + x.width * 0.2) : null, guest = this.crowd && !this.ui.xray && !x.lift ? x.guest : undefined, want = (remote?.has(i) || (!remote && (x.hold || x.auto)) || guest || pal) ? 1 : 0;
       if (want === x.open) return;
       if (x.open === 0) x.side = this.side(x, !x.hold && !x.auto ? guest ?? pal ?? undefined : undefined);

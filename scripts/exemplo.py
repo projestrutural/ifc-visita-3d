@@ -104,7 +104,7 @@ def axis(m,pts,r,col):
     it.append(m.cyl(p,tuple(x/L for x in d),L,r,col,(0.,1.,0.) if abs(d[0])>1e-6 else (1.,0.,0.)))
   return it
 # ---- elétrica
-e=M("ELE"); PL=(.97,.97,.96,0.);DK=(.25,.26,.28,0.);YE=(.95,.72,.08,0.);LU=(1.,.97,.86,0.);T=.075;RUN=2.615
+e=M("ELE"); PL=(.97,.97,.96,0.);DK=(.25,.26,.28,0.);YE=(.95,.72,.08,0.);LU=(1.,.97,.86,0.);T=.075;RUN=2.9 # embutido na laje, por cima das vigas
 def plate(st,kind,x,y,z,n):
   """Placa 4x2 na face da parede; n = lado do ambiente (+x, -x, +y, -y)."""
   z0=3*st+z; s=1 if n[0]=="+" else -1
@@ -126,14 +126,16 @@ for st in(0,1):
   if st==0: points+=[("p",2.8,0,1.1,"+y","hall"),("o",12,.45,1.1,"-x","sala"),("o",12,1.4,1.1,"-x","sala")]
   else: points+=[("o",12,1.2,.3,"-x","sala")]
   for kind,x,y,h,n,room in points:
-    plate(st,kind,x,y,h,n); lx,ly=min(lamps[room],key=lambda p:abs(p[0]-x)+abs(p[1]-y))
-    e.el("IfcCableCarrierSegment","Eletroduto flexível Ø 25",st,axis(e,[(x,y,z+h),(x,y,z+RUN),(lx,y,z+RUN),(lx,ly,z+RUN)],.0125,YE))
+    plate(st,kind,x,y,h,n); lx,ly=lamps[room][0] if x==0 else min(lamps[room],key=lambda p:abs(p[0]-x)+abs(p[1]-y))
+    # na parede da escada segue pela parede até passar do vão, e só então cruza pela laje
+    way=[(x,y,z+h),(x,y,z+RUN)]+([(x,ly,z+RUN)] if x==0 and y>2.9 else [(lx,y,z+RUN)])+[(lx,ly,z+RUN)]
+    e.el("IfcCableCarrierSegment","Eletroduto flexível Ø 25",st,axis(e,way,.0125,YE))
   bx,by=BOARD
   for k,l in lamps.items():
     for i,(x,y) in enumerate(l):
-      p=(bx,by) if not i else l[i-1]; e.el("IfcCableCarrierSegment","Eletroduto flexível Ø 32",st,axis(e,[(p[0],p[1],z+RUN),(x,p[1],z+RUN),(x,y,z+RUN)]+([(x,y,z+2.84)] if k=="hall" else []),.016,YE))
+      p=(bx,by) if not i else l[i-1]; e.el("IfcCableCarrierSegment","Eletroduto flexível Ø 32",st,axis(e,[(p[0],p[1],z+RUN),(x,p[1],z+RUN),(x,y,z+RUN)]+[(x,y,z+(2.84 if k=="hall" else 2.54))],.016,YE))
   e.el("IfcElectricDistributionBoard","Quadro de distribuição",st,[e.box(bx-T-.012,by-.2,z+1.25,bx-T,by+.2,z+1.85,PL),e.box(bx-T-.018,by-.16,z+1.3,bx-T-.012,by+.16,z+1.8,(.7,.72,.74,0.))])
-  e.el("IfcCableCarrierSegment","Eletroduto rígido Ø 50",st,axis(e,[(bx,by,z+1.55 if st else -.5),(bx,by,z+RUN)],.025,YE)+(axis(e,[(bx,by,-.5),(bx,-1.2,-.5)],.025,YE) if not st else axis(e,[(bx,by,2.6),(bx,by,4.6)],.025,YE)))
+  e.el("IfcCableCarrierSegment","Eletroduto rígido Ø 50",st,axis(e,[(bx,by,z+1.55 if st else -.5),(bx,by,z+RUN)],.025,YE)+(axis(e,[(bx,by,-.5),(bx+.5,by,-.5),(bx+.5,-1.2,-.5)],.025,YE) if not st else axis(e,[(bx,by,2.9),(bx,by,4.6)],.025,YE)))
 e.save(OUT/"eletrica.txt")
 # ---- hidráulica
 h=M("HID");AF=(.13,.36,.78,0.);ES=(.5,.28,.12,0.);PV=(.62,.65,.66,0.);CR=(.78,.8,.83,0.)
@@ -153,7 +155,8 @@ h.el("IfcValve","Torneira da cozinha",0,axis(h,[(11.88,.9,.88),(11.88,.9,1.12),(
 pipe(0,"Esgoto - ramal da cozinha Ø 50",[(11.64,.9,.7),(11.64,.9,-.53),(13.4,.9,-.53)],.025,ES)
 for st in(0,1):
   z=3*st; W0=12.
-  pipe(st,"Água fria - ramal do banheiro Ø 25",[(SX,SY,z+.6),(W0,SY,z+.6),(W0,9.,z+.6),(8.6,9.,z+.6),(8.6,9.,z+2.1),(8.6,8.8,z+2.1)],.0125,AF)
+  pipe(st,"Água fria - ramal do banheiro Ø 25",[(SX,SY,z+.6),(W0,SY,z+.6),(W0,8.7,z+.6),(11.87,8.7,z+.6),(11.87,9.,z+.6),(8.6,9.,z+.6),(8.6,9.,z+2.1),(8.6,8.8,z+2.1)],.0125,AF)
+  h.el("IfcCovering","Enchimento do canto",st,[h.box(11.835,8.665,z,11.925,8.925,z+2.55,(.96,.96,.95,0.))]) # o ramal contorna o pilar
   pipe(st,"Água fria - lavatório Ø 20",[(W0,7.,z+.6),(11.87,7.,z+.6),(11.87,7.,z+.86)],.01,AF); h.el("IfcValve","Torneira do lavatório",st,axis(h,[(11.87,7.,z+.84),(11.87,7.,z+.96),(11.74,7.,z+.96),(11.74,7.,z+.92)],.01,CR))
   pipe(st,"Água fria - bacia Ø 20",[(11.55,9.,z+.6),(11.55,9.,z+.22),(11.55,8.9,z+.22),(11.55,8.9,z+.4)],.01,AF)
   h.el("IfcValve","Registro de pressão",st,axis(h,[(8.6,9.,z+1.1),(8.6,8.87,z+1.1)],.022,CR)); h.el("IfcFlowTerminal","Chuveiro",st,axis(h,[(8.6,8.93,z+2.1),(8.6,8.62,z+2.1)],.011,CR)+axis(h,[(8.6,8.62,z+2.1),(8.6,8.62,z+2.05)],.07,CR))
@@ -165,5 +168,5 @@ pipe(0,"Esgoto - tubo de queda Ø 100",[(11.82,SY+.02,3.),(11.82,SY+.02,-.53),(1
 pipe(0,"Esgoto - coletor Ø 100",[(13.4,.9,-.53),(13.4,10.5,-.53)],.05,ES)
 for y,n in((.9,"Caixa de gordura"),(7.,"Caixa de inspeção")): h.el("IfcDistributionChamberElement",n,0,[h.box(13.1,y-.3,-.8,13.7,y+.3,-.02,GR),h.box(13.12,y-.28,-.02,13.68,y+.28,.0,(.5,.5,.5,0.))])
 for x in(-.16,12.16): pipe(1,"Pluvial - descida Ø 100",[(x,-.16,6.1),(x,-.16,3.)],.05,PV); pipe(0,"Pluvial - descida Ø 100",[(x,-.16,3.),(x,-.16,-.4),(x,-2.,-.4)],.05,PV)
-for st in(0,1): h.el("IfcDuctSegment","Duto de ar condicionado",st,[h.box(4.3,3,3*st+2.64,11.5,3.4,3*st+2.82,(.7,.72,.74,0.))])
+for st in(0,1): h.el("IfcDuctSegment","Duto de ar condicionado",st,[h.box(x0,3,3*st+2.64,x1,3.4,3*st+2.82,(.7,.72,.74,0.)) for x0,x1 in((4.3,7.8),(8.2,11.5))])
 h.save(OUT/"hidraulica.txt")

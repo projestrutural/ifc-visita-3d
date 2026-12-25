@@ -16,7 +16,7 @@ export interface Stage {
   /** rooms of the floor where the visitor is; false = nowhere to go */ walkFrom(floors: number): Promise<boolean>;
   storey(i: number): Promise<void>; /** crosses the plan to somewhere else of a floor */ wander(i: number): Promise<boolean>; overfly(): Promise<void>; people(a: Amount): Promise<boolean>; person(id: string): Promise<boolean>; behind(on: boolean): void;
   hour(h: number): void; paint(s: "floor" | "wall" | "ceiling" | "door", k: string): void; around(m: "none" | "blocks" | "photo", keep?: boolean): void;
-  /** distance to what lies in a direction, from the eyes */ probe(dir: THREE.Vector3): Spot | null; facing(): { ahead: THREE.Vector3; right: THREE.Vector3 }; /** sketches of the tour, never saved */ props(l: Sketch[]): void; say(t: string): void; spin(dt: number): void;
+  /** what lies in a direction, from the eyes or from another point */ probe(dir: THREE.Vector3, from?: THREE.Vector3): Spot | null; eye(): THREE.Vector3; facing(): { ahead: THREE.Vector3; right: THREE.Vector3 }; /** sketches of the tour, never saved */ props(l: Sketch[]): void; say(t: string): void; spin(dt: number): void;
 }
 type Trick = "sun" | "crowd" | "wall" | "floor" | "ceiling" | "door" | "who" | "measure" | "comment";
 const pick = <T,>(l: readonly T[]): T => l[Math.floor(Math.random() * l.length)]!, shuffle = <T,>(l: T[]) => { for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j]!, l[i]!]; } return l; };
@@ -73,8 +73,16 @@ export class Roam {
     const { ahead, right } = v.facing(), up = new THREE.Vector3(0, 1, 0), top = v.probe(up), low = v.probe(up.clone().negate()), high = top && low ? top.p.y - low.p.y : 0;
     if (t === "comment") { const w = v.probe(ahead); if (!w || !low) return false; const name = v.storeys[v.hereAt()]?.name ?? "", p = w.p.clone().addScaledVector(ahead, -0.05); p.y = low.p.y + 1.9;
       v.props([{ id: newSketchId(), kind: "text", color: "#2f6bff", points: [p.toArray() as [number, number, number]], text: [name, high > 1.8 && high < 9 ? `pé-direito ${f2(high, 2)} m` : ""].filter(Boolean).join(" · "), basis: { right: right.toArray() as [number, number, number], up: [0, 1, 0] }, created: new Date().toISOString() }]); this.note("Comentário no modelo"); return true; }
-    const a = v.probe(right), b = v.probe(right.clone().negate()), l: Sketch[] = []; if (a && b) { a.p.addScaledVector(ahead, 1.2); b.p.addScaledVector(ahead, 1.2); const m = measure("dist", [a, b]); if (m) l.push(m); }
-    if (top && low && high > 1.8 && high < 9) { const m = measure("dist", [{ ...low, p: low.p.clone().addScaledVector(ahead, 1.6) }, { ...top, p: top.p.clone().addScaledVector(ahead, 1.6) }]); if (m) l.push(m); }
+    // Taken a little ahead, where the visitor sees them, and always from face to face: each end touches what was measured.
+    const e = v.eye(), clear = v.probe(ahead)?.p.distanceTo(e) ?? 14, l: Sketch[] = [];
+    const across = (from: THREE.Vector3, dir: THREE.Vector3, min: number, max: number): Sketch | null => {
+      const a = v.probe(dir, from); if (!a?.n) return null; const n = a.n.clone().multiplyScalar(a.n.dot(dir) > 0 ? -1 : 1); if (n.dot(dir) > -0.7) return null; // too slanted
+      const A = v.probe(n.clone().negate(), from), B = v.probe(n, from); if (!A?.n || !B?.n || Math.abs(A.n.dot(n)) < 0.99 || Math.abs(B.n.dot(n)) < 0.99) return null; // square to both faces
+      const d = A.p.distanceTo(B.p); return d > min && d < max ? measure("dist", [A, B]) : null;
+    };
+    const down = up.clone().negate(), at = (d: number) => e.clone().addScaledVector(ahead, d);
+    for (const d of [2.2, 1.7, 1.2]) if (clear > d + 0.3) { const m = across(at(d), right, 0.8, 14); if (m) { l.push(m); break; } }
+    for (const d of [2.6, 2, 1.5]) if (clear > d + 0.3) { const m = across(at(d), down, 1.8, 9); if (m) { l.push(m); break; } }
     if (!l.length) return false; v.props(l); this.note("Medidas do ambiente"); return true;
   }
   private sun(where = ""): boolean { const { rise, set } = this.v.ui.day, h = this.v.ui.hour, to = pick([rise + 1, 10.5, 13, set - 1, set + 0.2].filter((x) => Math.abs(x - h) > 1.5 && x > 4 && x < 21)); if (!to) return false; this.touched.set("hour", null); this.sunTo = Math.round(to * 10) / 10; this.note(`${where}Sol das ${clock(this.sunTo)}`); return true; }
