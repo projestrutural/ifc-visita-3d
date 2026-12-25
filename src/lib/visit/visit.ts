@@ -602,19 +602,24 @@ export class Visit {
   /** How many people live in the building. False when they could not be loaded. */
   /** What another engine needs to draw this visit: the building as it stands now, the sun and the visitor. */
   sceneParts(): SceneParts { const w = this.world!; return { root: w.root, skip: new Set(w.blocks.filter((b) => b.barrier).map((b) => b.mesh)), feet: this.feet.clone(), yaw: this.yaw, sun: this.sunDir.clone(), night: this.sunDir.y < 0.03 }; }
-  async photoParts(): Promise<PhotoParts> { const near = await this.city?.neighbours(), n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); const spot = this.o.map || (this.city && this.city.mode !== "none") ? this.spotAt : null; // coordinates written in the IFC alone are often those of the template
-    return { ...this.sceneParts(), ...n, where: spot ? (m) => onEarth(spot, this.o.origin, m.p, m.yaw) : undefined, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [])] }; } // a structure by itself stands on a plain floor, with its foundations in sight
+  async photoParts(/** the place on Earth goes along */ local = true): Promise<PhotoParts> { const near = await this.city?.neighbours(), n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); const spot = !local ? null : this.o.map || (this.city && this.city.mode !== "none") ? this.spotAt : null; // coordinates written in the IFC alone are often those of the template
+    return { ...this.sceneParts(), ...n, where: spot ? (m) => onEarth(spot, this.o.origin, m.p, m.yaw) : undefined, storeyOf: (m) => { const f = this.floorOf(m); return f.inside ? f.name : null; }, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [])] }; } // a structure by itself stands on a plain floor, with its foundations in sight
   /** Views chosen in the merger, as moments to photograph. */
   framed(l: PhotoView[]): Moment[] {
     const o = this.o.origin; return l.map((v, i) => { const p = new THREE.Vector3(...v.p).add(o), d = new THREE.Vector3(...v.alvo).add(o).sub(p).normalize(), b = v.corte;
       return { id: i, mine: true, score: 0, p, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))), fov: v.campo, sun: this.sunDir.clone(), people: [], thumb: "", ...(v.foto ? { shot: Promise.resolve(v.foto) } : {}), ...(b ? { cut: { min: [b.min[0] + o.x, b.min[2] + o.y, o.z - b.max[1]], max: [b.max[0] + o.x, b.max[2] + o.y, o.z - b.min[1]] } } : {}) }; });
   }
+  /** Where a view was taken: inside the building or not, and the storey (outside, the one at the ground). */
+  private floorOf(m: Moment): { inside: boolean; at: number; name: string } {
+    const w = this.world!, S = w.storeys, g = this.ground!, h = g.height(m.p.x, m.p.y - 1, m.p.z, 3), inside = h !== null && g.covered(new THREE.Vector3(m.p.x, h, m.p.z)), y = inside ? h! : w.groundY;
+    const at = S.length ? S.reduce((b, x, i) => (Math.abs(x.y - y) < Math.abs(S[b]!.y - y) ? i : b), 0) : -1; return { inside: inside && at >= 0, at, name: at >= 0 ? plain(S[at]!.name) : "" };
+  }
   /** What was asked to be written on these views, drawn over nothing. */
   async captions(l: Moment[], o: Extras | undefined, name: string): Promise<(Blob | null)[]> {
-    const w = this.world; const credit = (await this.city?.neighbours()) ? "Prédios vizinhos © colaboradores do OpenStreetMap" : ""; o ??= { nome: false, mapa: false, pavimento: false }; if (!w || !this.ground || !(o.nome || o.mapa || o.pavimento || credit)) return []; const S = w.storeys, out: (Blob | null)[] = [], g = this.ground, near = (y: number) => S.reduce((b, x, i) => (Math.abs(x.y - y) < Math.abs(S[b]!.y - y) ? i : b), 0);
+    const w = this.world; const credit = (await this.city?.neighbours()) ? "Prédios vizinhos © colaboradores do OpenStreetMap" : ""; o ??= { nome: false, mapa: false, pavimento: false }; if (!w || !this.ground || !(o.nome || o.mapa || o.pavimento || credit)) return []; const out: (Blob | null)[] = [];
     for (const m of l) {
-      const foot = new THREE.Vector3(m.p.x, m.p.y - EYE, m.p.z), h = g.height(m.p.x, m.p.y - 1, m.p.z, 3), inside = h !== null && g.covered(foot.setY(h)), at = S.length ? near(inside ? h : w.groundY) : -1;
-      out.push(await drawCaption({ name, credit: m.cut ? "" : credit, storey: inside && at >= 0 ? plain(S[at]!.name) : null, plan: o.mapa && at >= 0 ? await this.floorPlan(at) : null, at: { x: m.p.x, z: m.p.z, yaw: m.yaw, fov: m.fov } }, o));
+      const { inside, at, name: floor } = this.floorOf(m);
+      out.push(await drawCaption({ name, credit: m.cut ? "" : credit, storey: inside ? floor : null, plan: o.mapa && at >= 0 ? await this.floorPlan(at) : null, at: { x: m.p.x, z: m.p.z, yaw: m.yaw, fov: m.fov } }, o));
     }
     return out;
   }

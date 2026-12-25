@@ -168,7 +168,7 @@ function App() {
     const l = tour?.photos; if (!l || shot.current) return;
     if (error) { shot.current = true; tell({ t: "imagens", passo: "falhou", erro: error }); return; }
     if (!visit || (ui?.phase !== "ready" && ui?.phase !== "empty")) return; shot.current = true;
-    void (async () => { if (ui.phase === "empty") throw new Error("os modelos não têm elementos para mostrar"); const m = visit.framed(l), { blob } = await packPhotos(await visit.photoParts(), m, tour.title, await visit.captions(m, tour.legenda, tour.title)); tell({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: tour.title }); })().catch((e) => tell({ t: "imagens", passo: "falhou", erro: e instanceof Error ? e.message : String(e) }));
+    void (async () => { if (ui.phase === "empty") throw new Error("os modelos não têm elementos para mostrar"); const m = visit.framed(l), { blob } = await packPhotos(await visit.photoParts(tour.legenda?.local !== false), m, tour.title, await visit.captions(m, tour.legenda, tour.title)); tell({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: tour.title }); })().catch((e) => tell({ t: "imagens", passo: "falhou", erro: e instanceof Error ? e.message : String(e) }));
   }, [tour, visit, ui?.phase, error]);
   // Sketches and measures: of the merger's project, or of these files when they were opened here.
   const files = !TOUR && items.length && items.every((x) => x.meta || x.bad) ? `arq:${items.map((x) => `${x.name}·${x.size}`).sort().join("|")}` : null;
