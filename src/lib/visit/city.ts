@@ -286,6 +286,11 @@ export class City {
 }
 /** The test page inside Claude cannot reach the internet. */
 const OFF = (t: string) => `${t} ${window.origin === "null" ? "Esta página de teste não acessa a internet; use projestrutural.github.io/ifc-visita-3d." : "Confira a internet e tente de novo."}`;
+/** Where on Earth a place of the visit is, and the bearing (degrees from north, clockwise) of who looks from there. */
+export function onEarth(p: CityPlace, origin: THREE.Vector3, at: THREE.Vector3, yaw: number): [number, number, number] {
+  const cs = Math.cos(-p.north * D), sn = Math.sin(-p.north * D), turn = (x: number, y: number): [number, number] => [x * cs + y * sn, -x * sn + y * cs], [e, n] = turn(at.x - origin.x - p.x, origin.z - at.z - p.y), [de, dn] = turn(-Math.sin(yaw), Math.cos(yaw));
+  return [p.lat + n / EARTH / D, p.lon + e / (EARTH * Math.cos(p.lat * D)) / D, (Math.atan2(de, dn) / D + 360) % 360];
+}
 /** Never drawn on the screen. */
 export const NEIGHBOURS = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
 const DOWN = new THREE.Vector3(0, -1, 0), deg = (m: number) => m / EARTH / D, median = (l: number[]) => l.sort((a, b) => a - b)[l.length >> 1] ?? 0;

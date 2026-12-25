@@ -7,7 +7,7 @@ import type { SceneParts } from "./cena";
 import { picture } from "./cena";
 import type { Moment } from "./moments";
 
-export interface PhotoParts extends SceneParts { kinds: Map<THREE.Material, string>; /** name of the finish of each surface */ finishes: Record<string, string>; /** surfaces with a photographed texture, which goes along */ worn: Set<string>; /** main direction of the building (rad) */ bearing: number; /** the ground around it */ more: THREE.Object3D[] }
+export interface PhotoParts extends SceneParts { kinds: Map<THREE.Material, string>; /** name of the finish of each surface */ finishes: Record<string, string>; /** surfaces with a photographed texture, which goes along */ worn: Set<string>; /** main direction of the building (rad) */ bearing: number; /** the ground around it */ more: THREE.Object3D[]; /** latitude, longitude and bearing of a view, when the building is on the map */ where?: (m: Moment) => [number, number, number] }
 /** Above this the pieces that matter least to these views (small, far away) stay out. */
 const PHONE = 110e6, MOST = 220e6;
 /** What the server takes (supabase: imagens_mb, 48). */
@@ -42,7 +42,7 @@ async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number,
     let c = -1; if (C) { const u = new Uint8Array(n * 3); for (let i = 0; i < n; i++) { u[i] = Math.round(C.getX(i) * 255); u[n + i] = Math.round(C.getY(i) * 255); u[2 * n + i] = Math.round(C.getZ(i) * 255); } c = put(u); }
     malhas.push({ m, v: n, i: ni, de: lo, ate: hi, p: put(q), x: put(x), c }); if (k % 60 === 59) await new Promise((ok) => setTimeout(ok, 0));
   }
-  const vistas = list.map((m, i) => ({ previa: seen[i], ...(tags[i] ? { legenda: tags[i] } : {}), p: m.p.toArray(), giro: m.yaw, olhar: m.pitch, campo: m.fov, sol: m.sun.toArray(), ...(m.cut ? { corte: m.cut } : {}), pessoas: m.people.map((h) => ({ quem: h.who, tinta: h.dye, ossos: put(h.bones), n: h.bones.length / 12 })) }));
+  const vistas = list.map((m, i) => ({ previa: seen[i], ...(s.where ? { lugar: s.where(m) } : {}), ...(tags[i] ? { legenda: tags[i] } : {}), p: m.p.toArray(), giro: m.yaw, olhar: m.pitch, campo: m.fov, sol: m.sun.toArray(), ...(m.cut ? { corte: m.cut } : {}), pessoas: m.people.map((h) => ({ quem: h.who, tinta: h.dye, ossos: put(h.bones), n: h.bones.length / 12 })) }));
   const j = new TextEncoder().encode(JSON.stringify({ formato: 1, titulo, rumo: s.bearing, texturas: new URL("texturas/", document.baseURI).href, gente: new URL("pessoas/", document.baseURI).href, materiais: mats, malhas, vistas })), h = new Uint8Array(Math.ceil(j.length / 4) * 4).fill(32); h.set(j);
   const all = new Blob([new Uint8Array([73, 70, 67, 70]), new Uint32Array([1, h.length]), h, ...data]);
   return { blob: await new Response(all.stream().pipeThrough(new CompressionStream("gzip"))).blob(), left, raw: at };

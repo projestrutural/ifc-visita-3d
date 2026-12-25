@@ -17,7 +17,7 @@ import { drawCaption } from "./legenda";
 import { Roam } from "./roam";
 import type { Extras } from "./tour-link";
 import { skinOf, weave, type Slot } from "./textures";
-import { City, NEIGHBOURS, saveCityKey, type CityMode, type CityPlace } from "./city";
+import { City, NEIGHBOURS, onEarth, saveCityKey, type CityMode, type CityPlace } from "./city";
 import { buildWorld, masses, terrain, type Block, type Door, type Mass, type VisitSource, type World, type Seat } from "./world";
 import { Avatar, fromSite, type PeopleFile } from "./avatar";
 import { PEOPLE, personOf } from "./people";
@@ -602,7 +602,8 @@ export class Visit {
   /** How many people live in the building. False when they could not be loaded. */
   /** What another engine needs to draw this visit: the building as it stands now, the sun and the visitor. */
   sceneParts(): SceneParts { const w = this.world!; return { root: w.root, skip: new Set(w.blocks.filter((b) => b.barrier).map((b) => b.mesh)), feet: this.feet.clone(), yaw: this.yaw, sun: this.sunDir.clone(), night: this.sunDir.y < 0.03 }; }
-  async photoParts(): Promise<PhotoParts> { const near = await this.city?.neighbours(), n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); return { ...this.sceneParts(), ...n, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [])] }; } // a structure by itself stands on a plain floor, with its foundations in sight
+  async photoParts(): Promise<PhotoParts> { const near = await this.city?.neighbours(), n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); const spot = this.o.map || (this.city && this.city.mode !== "none") ? this.spotAt : null; // coordinates written in the IFC alone are often those of the template
+    return { ...this.sceneParts(), ...n, where: spot ? (m) => onEarth(spot, this.o.origin, m.p, m.yaw) : undefined, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [])] }; } // a structure by itself stands on a plain floor, with its foundations in sight
   /** Views chosen in the merger, as moments to photograph. */
   framed(l: PhotoView[]): Moment[] {
     const o = this.o.origin; return l.map((v, i) => { const p = new THREE.Vector3(...v.p).add(o), d = new THREE.Vector3(...v.alvo).add(o).sub(p).normalize(), b = v.corte;
