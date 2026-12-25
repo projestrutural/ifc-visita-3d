@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Visit, VisitUi } from "./lib/visit/visit";
 import SunPanel from "./SunPanel";
 import CityPanel from "./CityPanel";
@@ -6,7 +6,7 @@ import FinishPanel from "./FinishPanel";
 import Minimap from "./Minimap";
 import NotesPanel from "./NotesPanel";
 import type { NotesApi } from "./useNotes";
-import MeetPanel, { MeetName, type MeetApi } from "./MeetPanel";
+import MeetPanel, { MeetName, type Line, type MeetApi } from "./MeetPanel";
 import PhotoPanel, { Retro, type PhotoApi } from "./PhotoPanel";
 import { EXTRA } from "./lib/visit/moments";
 import UnrealPanel, { type UnrealApi } from "./UnrealPanel";
@@ -30,6 +30,16 @@ const Ic = ({ n }: { n: keyof typeof P }) => <svg viewBox="0 0 24 24" width="20"
 
 /** Controls over the visit: few, large and in plain words, because clients use them. */
 export interface Adding { pick: (files: FileList) => void; /** models of the visit; one alone cannot leave */ models: { id: string; name: string; info: string; fixed?: boolean }[]; remove: (id: string) => void; /** what is being prepared now */ status: string | null; /** a decision that only the visitor can take */ ask?: { text: string; yes: string; onYes: () => void; no: string; onNo: () => void } | null }
+/** What was just said, over the "Bate-papo" button (or over the nearest end of the bar, when the button is scrolled out of it). */
+function ChatBalloon({ lines, high, onOpen }: { lines: Line[]; /** above the touch controls */ high: boolean; onOpen: () => void }) {
+  const box = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const e = box.current, dock = document.querySelector<HTMLElement>(".v-dock"), b = dock?.querySelector<HTMLElement>(".v-meet"); if (!e || !dock || !b) return;
+    const put = () => { const d = dock.getBoundingClientRect(), r = b.getBoundingClientRect(), x = Math.max(d.left + 24, Math.min(d.right - 24, r.left + r.width / 2)), w = e.offsetWidth, left = Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2)); e.style.left = `${left}px`; e.style.setProperty("--tail", `${Math.max(16, Math.min(w - 16, x - left))}px`); };
+    put(); dock.addEventListener("scroll", put); window.addEventListener("resize", put); return () => { dock.removeEventListener("scroll", put); window.removeEventListener("resize", put); };
+  });
+  return <button ref={box} className={`v-balloon ${high ? "high" : ""}`} title="Abrir o bate-papo" onClick={onOpen}>{lines.map((l) => <span key={l.id}>{l.uid ? <><b>{l.name}</b> {l.text}</> : l.text}</span>)}</button>;
+}
 export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet, unreal, photos }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; adding?: Adding; notes?: NotesApi; /** the people of the same link */ meet?: MeetApi; /** drawn by Unreal Engine, when the merger offers it */ unreal?: UnrealApi; /** realistic pictures of the visit, sent by e-mail */ photos?: PhotoApi }) {
   const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | "city" | "draw" | "measure" | "chat" | "unreal" | "photos" | null>(null);
   const [note, setNote] = useState<string | null>(null), noting = open === "draw" || open === "measure";
@@ -138,7 +148,7 @@ export default function VisitBar({ visit, ui, title, onExit, adding, notes, meet
       {ready && !follow && notes && noting && <NotesPanel key={open} visit={visit!} notes={notes} tab={open} touch={touch} selected={note} onSelect={setNote} onClose={() => setOpen(null)} />}
       {ready && meet && open === "chat" && <MeetPanel meet={meet} follow={!!follow} touch={touch} onClose={() => setOpen(null)} />}
       {ready && meet && !meet.joined && !meet.later && !meet.name && ui.mode !== "enter" && !open && <div className="v-pop v-notes v-chat"><MeetName meet={meet} /></div>}
-      {ready && meet && fresh && last && open !== "chat" && <button className="v-said" onClick={() => { visit?.lookOff(); setOpen("chat"); }}>{last.uid ? <><b>{last.name}</b> {last.text}</> : last.text}</button>}
+      {ready && meet && fresh && open !== "chat" && <ChatBalloon lines={talk.filter((l) => !l.mine && l.id > read && Date.now() - l.at < 7000).slice(-3)} high={touch && !follow} onOpen={() => { visit?.lookOff(); setOpen("chat"); }} />}
       {ready && ui.city.wait && <div className="v-note" role="status">Carregando a vizinhança…</div>}
       {ready && ui.city.state === "on" && ui.city.credit && <div className="v-credit">{ui.city.credit}</div>}
       {ready && !follow && open === "level" && (

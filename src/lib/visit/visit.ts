@@ -788,10 +788,19 @@ export class Visit {
   }
   /** Live presentation: show the presenter's scene (null = walk on alone from here). */
   follow(s: VisitState | null) {
-    if (!s) { this.remote = null; if (this.ui.mode === "follow") { this.land(); this.set({ mode: "walk" }); } return; }
+    if (!s) { this.remote = null; if (this.ui.mode === "follow") { this.land(); this.set({ mode: "walk" }); this.aside(); } return; }
     const first = !this.remote; this.remote = s;
     if (this.ui.mode !== "follow") { this.orbit = null; this.back = null; this.flight = null; this.move = null; this.tour = null; this.set({ mode: "follow", planning: false }); }
     if (this.world) { this.apply(s); if (first) this.jump(s); }
+  }
+  /** Leaving the presenter's view one stands exactly where the presenter is: a step to the side (or back), where there is room and nobody else. */
+  private aside() {
+    const g = this.ground; if (!g || this.airborne || this.ride) return; const f = this.feet, fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw), one = Math.random() < 0.5 ? 1 : -1, others = this.guestsAt();
+    for (const [side, back] of [[0.95, 0], [-0.95, 0], [0.8, 0.6], [-0.8, 0.6], [1.6, 0], [-1.6, 0], [1.3, 0.9], [-1.3, 0.9], [0, 1], [0, 1.7], [0.6, 0.3], [-0.6, 0.3], [0, -1]] as const) {
+      const at = (k: number) => { const x = f.x + (-fz * side * one - fx * back) * k, z = f.z + (fx * side * one - fz * back) * k, h = g.height(x, f.y + 0.25, z, 0.6); return h !== null && g.free(x, h, z) ? new THREE.Vector3(x, h, z) : null; };
+      const to = at(1); if (!to || ![0.35, 0.7].every((k) => at(k)) || others.some((o) => o.p.distanceTo(to) < 0.55 && o.p.distanceTo(f) > 0.4)) continue;
+      this.move = { t: 0, dur: 0.7, from: f.clone(), to }; this.dirty = 3; return;
+    }
   }
   private eye(s: VisitState) { const o = this.o.origin; return new THREE.Vector3(s.p[0] + o.x, s.p[2] + o.y, -s.p[1] + o.z); }
   private apply(s: VisitState) {
