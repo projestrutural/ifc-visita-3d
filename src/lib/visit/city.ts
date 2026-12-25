@@ -230,6 +230,31 @@ export class City {
     this.root.position.y = this.lift; if (air) this.U.uDisc.value.set(c.x, c.z, R * 0.985); this.on(); if (!air) this.U.uOn.value = 0; this.note = !plan ? "Os prédios vizinhos não responderam agora; ficou só a imagem aérea." : !count ? "Não há prédios vizinhos mapeados aqui; ficou só a imagem aérea." : !air ? "A imagem aérea não carregou; ficaram só os prédios." : "";
     this.credit = [air ? "Imagem aérea © Esri, Maxar, Earthstar Geographics" : "", count ? "Prédios © colaboradores do OpenStreetMap" : ""].filter(Boolean).join(" · "); this.o.changed();
   }
+  // ---- neighbours for the realistic pictures -------------------------------------------------------------------
+  private near: { key: string; mesh: Promise<THREE.Mesh | null> } | null = null;
+  /** The neighbouring buildings as plain volumes on a paved ground, whatever is on the screen: nothing of Google's city or of the aerial photo may leave
+   *  the browser. Data of OpenStreetMap, whose credit must be written on the picture. Null: no city chosen, or no building mapped there. */
+  neighbours(): Promise<THREE.Mesh | null> {
+    const p = this.place; if (this.mode === "none" || !p) return Promise.resolve(null); const key = [p.lat, p.lon, p.north, p.x, p.y, this.free, this.o.world.blocks.length].join(); if (this.near?.key === key) return this.near.mesh;
+    const mesh = this.volumes(p).catch(() => null); this.near = { key, mesh }; void mesh.then((m) => { if (!m && this.near?.key === key) this.near = null; }); return mesh;
+  }
+  private async volumes(p: CityPlace): Promise<THREE.Mesh | null> {
+    const R = this.o.phone ? 300 : 500, { at, lat0, lon0, c } = this.chart(p), plan = await this.osm(lat0, lon0, R, AbortSignal.timeout(30000)), site = this.cut(), pos: number[] = [], col: number[] = [], y0 = median(site.ring(40).map(([x, z]) => this.level(x, z)));
+    const tri = (q: number[], r: number, g: number, b: number) => { pos.push(...q); for (let i = 0; i < 3; i++) col.push(r, g, b); }; let count = 0;
+    for (const b of plan) {
+      let ring = b.ring.map(([la, lo]) => at(la, lo)); if (ring.length > 3 && Math.hypot(ring[0]![0] - ring.at(-1)![0], ring[0]![1] - ring.at(-1)![1]) < 0.05) ring = ring.slice(0, -1); if (ring.length < 3 || site.replaces(ring) || ring.some(([x, z]) => site.away(x, z) < this.free)) continue;
+      const v = ring.map(([x, z]) => new THREE.Vector2(x, z)); if (THREE.ShapeUtils.isClockWise(v)) v.reverse(); const y = y0 - 0.4, top = y0 + b.h, s = Math.abs(Math.sin(b.id * 12.9898) * 43758.5453) % 1, k = 0.6 + s * 0.14; count++;
+      for (let i = 0; i < v.length; i++) { const a = v[i]!, d = v[(i + 1) % v.length]!; tri([a.x, y, a.y, d.x, top, d.y, d.x, y, d.y], k, k * 0.985, k * 0.96); tri([a.x, y, a.y, a.x, top, a.y, d.x, top, d.y], k, k * 0.985, k * 0.96); }
+      for (const f of THREE.ShapeUtils.triangulateShape(v, [])) { const [a, d, e] = [v[f[0]!]!, v[f[1]!]!, v[f[2]!]!]; tri([a.x, top, a.y, e.x, top, e.y, d.x, top, d.y], k, k * 0.985, k * 0.96); }
+    }
+    if (!count) return null;
+    const y = y0 - 0.03, quad = (x0: number, z0: number, x1: number, z1: number) => { tri([x0, y, z0, x0, y, z1, x1, y, z1], 0.3, 0.3, 0.3); tri([x0, y, z0, x1, y, z1, x1, y, z0], 0.3, 0.3, 0.3); }, W = R + 400, w = site.n * site.c, x0 = site.x0, z0 = site.z0, x1 = x0 + w, z1 = z0 + w;
+    quad(Math.min(x0, c.x - W), Math.min(z0, c.z - W), Math.max(x1, c.x + W), z0); quad(Math.min(x0, c.x - W), z1, Math.max(x1, c.x + W), Math.max(z1, c.z + W)); quad(Math.min(x0, c.x - W), z0, x0, z1); quad(x1, z0, Math.max(x1, c.x + W), z1);
+    for (let j = 0; j < site.n; j++) for (let i = 0; i < site.n; i++) { const out = (k: number) => site.away(x0 + (k + 0.5) * site.c, z0 + (j + 0.5) * site.c) > this.free + 0.6; if (!out(i)) continue; let e = i; while (e + 1 < site.n && out(e + 1)) e++; quad(x0 + i * site.c, z0 + j * site.c, x0 + (e + 1) * site.c, z0 + (j + 1) * site.c); i = e; }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); const m = new THREE.Mesh(g, NEIGHBOURS); m.position.y = this.mode === "blocks" ? this.lift : 0; return m;
+  }
+  /** Out of sight for a moment, while the screen is kept: Google's images may not be stored. */
+  hide(on: boolean) { this.root.visible = !on; this.U.uOn.value = !on && this.state === "on" ? 1 : 0; }
   /** Coordinates on the plan and back, good for a few kilometres; `lat0`, `lon0` = middle of the building. */
   private chart(p: CityPlace) {
     const k = Math.cos(p.lat * D), cs = Math.cos(-p.north * D), sn = Math.sin(-p.north * D), o = this.o.origin, c = this.o.world.box.getCenter(new THREE.Vector3()), dx = c.x - o.x - p.x, dy = o.z - c.z - p.y;
@@ -261,6 +286,8 @@ export class City {
 }
 /** The test page inside Claude cannot reach the internet. */
 const OFF = (t: string) => `${t} ${window.origin === "null" ? "Esta página de teste não acessa a internet; use projestrutural.github.io/ifc-visita-3d." : "Confira a internet e tente de novo."}`;
+/** Never drawn on the screen. */
+export const NEIGHBOURS = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
 const DOWN = new THREE.Vector3(0, -1, 0), deg = (m: number) => m / EARTH / D, median = (l: number[]) => l.sort((a, b) => a - b)[l.length >> 1] ?? 0;
 const tileX = (lon: number, z: number) => ((lon + 180) / 360) * 2 ** z, tileY = (lat: number, z: number) => ((1 - Math.log(Math.tan(lat * D) + 1 / Math.cos(lat * D)) / Math.PI) / 2) * 2 ** z;
 /** A quiet façade: two floors by two windows in 6 m. */

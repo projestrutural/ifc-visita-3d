@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PhotoApi } from "@app/PhotoPanel";
 import { packPhotos } from "@app/lib/visit/fotos";
+import { extras } from "@app/lib/visit/about-photos";
 import type { Moment } from "@app/lib/visit/moments";
 import type { ToVisit } from "@app/lib/visit/tour-link";
 import type { Visit } from "@app/lib/visit/visit";
@@ -28,7 +29,7 @@ export function usePhotos(visit: Visit | null, title: () => string): PhotoApi | 
     list, ...s, back: () => setS({ state: "idle" }), ask: () => { setS({ state: "asking" }); tell({ t: "imagens", passo: "pedir" }); },
     send: () => {
       const l = visit.moments.list; if (!l.length) return; setS((x) => ({ state: "packing", email: x.email }));
-      setTimeout(() => void packPhotos(visit.photoParts(), l, t.current()).then(({ blob }) => { setS((x) => ({ state: "sending", email: x.email, pct: 0 })); tell({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: t.current() }); })
+      setTimeout(() => void visit.captions(l, extras(), t.current()).then(async (c) => packPhotos(await visit.photoParts(), l, t.current(), c)).then(({ blob }) => { setS((x) => ({ state: "sending", email: x.email, pct: 0 })); tell({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: t.current() }); })
         .catch((e) => setS((x) => ({ state: "failed", email: x.email, error: e instanceof Error ? e.message : String(e) }))), 60);
     },
   };

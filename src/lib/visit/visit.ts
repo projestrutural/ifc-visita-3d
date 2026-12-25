@@ -13,8 +13,11 @@ import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { disciplineOf, Finishes, repaint, type ConcreteFinish, type PaletteName, type SteelFinish, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish } from "./finishes";
 import { Orbit, type OrbitUi } from "./orbit";
+import { drawCaption } from "./legenda";
+import { Roam } from "./roam";
+import type { Extras } from "./tour-link";
 import { skinOf, weave, type Slot } from "./textures";
-import { City, saveCityKey, type CityMode, type CityPlace } from "./city";
+import { City, NEIGHBOURS, saveCityKey, type CityMode, type CityPlace } from "./city";
 import { buildWorld, masses, terrain, type Block, type Door, type Mass, type VisitSource, type World, type Seat } from "./world";
 import { Avatar, fromSite, type PeopleFile } from "./avatar";
 import { PEOPLE, personOf } from "./people";
@@ -39,7 +42,7 @@ export interface VisitState { v: 1; p: [number, number, number]; yaw: number; pi
 interface TourLeg { p: THREE.Vector3[]; pass?: boolean; stair?: boolean; see?: "way" | "stop"; ride?: { lift: Lift; from: number; to: number } }
 /** `x`: seconds of X-ray left. `done`: no more legs will come. */
 interface Tour { legs: TourLeg[]; leg: number; at: number; turn: number; v: number; x: number; done: boolean }
-export interface VisitUi { /** the visitor is in a chair */ seated: boolean; /** finish of the doors */ leaf: DoorFinish; concrete: ConcreteFinish; steel: SteelFinish; /** colours of the structure by function */ palette: PaletteName; /** photographed texture in use, by element */ skin: Partial<Record<Slot, string>>; /** one on its way */ dressing: string | null; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "fly" | "follow"; /** the flight round the building */ orbit: OrbitUi | null; planning: boolean; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what stands around the building. `place`: its coordinates are known; `key`: there is a key for the photorealistic city; `wait`: the opening waits for it */ city: { mode: CityMode; state: City["state"]; note: string; credit: string; place: boolean; key: boolean; wait: boolean; lift: number; free: number }; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
+export interface VisitUi { /** the visitor is in a chair */ seated: boolean; /** finish of the doors */ leaf: DoorFinish; concrete: ConcreteFinish; steel: SteelFinish; /** colours of the structure by function */ palette: PaletteName; /** photographed texture in use, by element */ skin: Partial<Record<Slot, string>>; /** one on its way */ dressing: string | null; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "fly" | "follow"; /** the flight round the building */ orbit: OrbitUi | null; planning: boolean; /** the guided tour is on (it only ends when the visitor takes over), and what it is showing */ roam: string | null; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what stands around the building. `place`: its coordinates are known; `key`: there is a key for the photorealistic city; `wait`: the opening waits for it */ city: { mode: CityMode; state: City["state"]; note: string; credit: string; place: boolean; key: boolean; wait: boolean; lift: number; free: number }; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
 export interface VisitOptions { renderer: THREE.WebGLRenderer; host: HTMLElement; sources: VisitSource[]; origin: THREE.Vector3; from: { position: THREE.Vector3; target: THREE.Vector3 }; /** place and north read from the IFC */ site?: SiteHint; /** the building was put on the map in IFC Merger: the neighbourhood comes by itself */ map?: { x?: number; y?: number; zero?: number }; /** where the files of the people come from, when not from the site itself */ people?: PeopleFile; onUi: (u: VisitUi) => void; onState?: (s: VisitState) => void; start?: VisitState; following?: boolean }
 
 /** Triangles for a phone, twice as many when it says it has memory to spare. Half of them are for structure and services. */
@@ -114,7 +117,7 @@ export class Visit {
     this.notes = new Notes({ renderer: this.o.renderer, camera: this.camera, origin: this.o.origin, ground: () => this.ground, xray: () => this.ui.xray, far: () => !!this.orbit, redraw: () => { this.dirty = Math.max(this.dirty, 2); } });
     this.scene.add(this.sky, this.hemi, this.sun, this.sun.target, this.lamp);
     this.sun.castShadow = true; this.sun.shadow.mapSize.setScalar(phone ? 1024 : 4096); this.sun.shadow.normalBias = 0.03; this.sun.shadow.bias = -0.0002;
-    this.ui = { seated: false, phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", orbit: null, planning: false, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", concrete: "form", steel: "primer", palette: "vivid", skin: {}, dressing: null, crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, city: { mode: "none", state: "off", note: "", credit: "", place: false, key: false, wait: false, lift: 0, free: 3 }, ...this.firstPlace(o.site ?? {}) };
+    this.ui = { seated: false, phase: "loading", pct: 0, mode: o.following ? "follow" : "enter", orbit: null, planning: false, roam: null, veil: true, hour: 10, xray: false, vivid: false, sway: swayDefault(), look: "off", third: false, who: whoDefault(), lift: null, technical: false, floor: "porcelain", wall: "white", ceiling: "plaster", leaf: "veneer", concrete: "form", steel: "primer", palette: "vivid", skin: {}, dressing: null, crowd: "none", gathering: false, storeys: [], storey: 0, dropped: 0, door: null, city: { mode: "none", state: "off", note: "", credit: "", place: false, key: false, wait: false, lift: 0, free: 3 }, ...this.firstPlace(o.site ?? {}) };
     this.bind(input); r.domElement.addEventListener("webglcontextrestored", this.relight); this.offs.push(() => r.domElement.removeEventListener("webglcontextrestored", this.relight));
   }
 
@@ -227,7 +230,7 @@ export class Visit {
   /** Sketches and measures. */
   readonly notes: Notes;
   /** A tool in hand: clicks place points instead of walking, and the mouse is free. The keys still walk. */
-  pen(p: Pen | null) { if (p) { this.lookOff(); if (this.orbit) this.setOrbit({ paused: true }); else if (this.tour || this.ui.planning) this.stopTour(); this.move = null; } this.notes.hold(p); if (this.el) this.el.style.cursor = p ? "crosshair" : ""; }
+  pen(p: Pen | null) { if (p) { this.lookOff(); if (this.orbit) this.setOrbit({ paused: true }); else if (this.tour || this.roam || this.ui.planning) this.stopTour(); this.move = null; } this.notes.hold(p); if (this.el) this.el.style.cursor = p ? "crosshair" : ""; }
   /** Takes the visitor to a sketch: in front of it when there is floor there, looking at it. */
   goTo(center: THREE.Vector3, size: number) {
     if (!this.ground || this.busy) return; if (this.flight) this.skip(); this.manual(); if (this.orbit) this.grounded(); const c = center.clone().add(this.o.origin), g = this.ground, at = new THREE.Vector3(); let best: THREE.Vector3 | null = null, score = -1e9;
@@ -599,11 +602,20 @@ export class Visit {
   /** How many people live in the building. False when they could not be loaded. */
   /** What another engine needs to draw this visit: the building as it stands now, the sun and the visitor. */
   sceneParts(): SceneParts { const w = this.world!; return { root: w.root, skip: new Set(w.blocks.filter((b) => b.barrier).map((b) => b.mesh)), feet: this.feet.clone(), yaw: this.yaw, sun: this.sunDir.clone(), night: this.sunDir.y < 0.03 }; }
-  photoParts(): PhotoParts { return { ...this.sceneParts(), ...this.fin.names(), bearing: this.world!.bearing, more: this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [] }; } // a structure by itself stands on a plain floor, with its foundations in sight
+  async photoParts(): Promise<PhotoParts> { const near = await this.city?.neighbours(), n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); return { ...this.sceneParts(), ...n, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [])] }; } // a structure by itself stands on a plain floor, with its foundations in sight
   /** Views chosen in the merger, as moments to photograph. */
   framed(l: PhotoView[]): Moment[] {
     const o = this.o.origin; return l.map((v, i) => { const p = new THREE.Vector3(...v.p).add(o), d = new THREE.Vector3(...v.alvo).add(o).sub(p).normalize(), b = v.corte;
       return { id: i, mine: true, score: 0, p, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))), fov: v.campo, sun: this.sunDir.clone(), people: [], thumb: "", ...(v.foto ? { shot: Promise.resolve(v.foto) } : {}), ...(b ? { cut: { min: [b.min[0] + o.x, b.min[2] + o.y, o.z - b.max[1]], max: [b.max[0] + o.x, b.max[2] + o.y, o.z - b.min[1]] } } : {}) }; });
+  }
+  /** What was asked to be written on these views, drawn over nothing. */
+  async captions(l: Moment[], o: Extras | undefined, name: string): Promise<(Blob | null)[]> {
+    const w = this.world; const credit = (await this.city?.neighbours()) ? "Prédios vizinhos © colaboradores do OpenStreetMap" : ""; o ??= { nome: false, mapa: false, pavimento: false }; if (!w || !this.ground || !(o.nome || o.mapa || o.pavimento || credit)) return []; const S = w.storeys, out: (Blob | null)[] = [], g = this.ground, near = (y: number) => S.reduce((b, x, i) => (Math.abs(x.y - y) < Math.abs(S[b]!.y - y) ? i : b), 0);
+    for (const m of l) {
+      const foot = new THREE.Vector3(m.p.x, m.p.y - EYE, m.p.z), h = g.height(m.p.x, m.p.y - 1, m.p.z, 3), inside = h !== null && g.covered(foot.setY(h)), at = S.length ? near(inside ? h : w.groundY) : -1;
+      out.push(await drawCaption({ name, credit: m.cut ? "" : credit, storey: inside && at >= 0 ? plain(S[at]!.name) : null, plan: o.mapa && at >= 0 ? await this.floorPlan(at) : null, at: { x: m.p.x, z: m.p.z, yaw: m.yaw, fov: m.fov } }, o));
+    }
+    return out;
   }
   /** Views worth a photograph, kept by themselves during the visit. */
   readonly moments = new Moments(); private aim1 = false;
@@ -611,8 +623,11 @@ export class Visit {
   keepView() { this.aim1 = true; this.dirty = 3; }
   private album(now: number) {
     const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !(this.remote && (this.remote.third || this.remote.ride || this.remote.top !== undefined)) && this.xk === 0 && !this.ui.xray, hand = this.aim1; if (!this.ground || (!hand && (!walking || this.ui.third || this.sit || !["walk", "tour", "follow"].includes(this.ui.mode)))) return;
-    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: hand ? c.position : this.head, yaw: hand ? c.rotation.y : this.yaw, pitch: hand ? c.rotation.x : this.pitch, sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => cr?.posed() ?? [], canvas: this.o.renderer.domElement };
+    // Google's city is on the screen only: the picture that is kept is drawn again without it, and the screen put back at once.
+    const el = this.o.renderer.domElement, draw = () => { if (this.composer && this.ao) this.composer.render(0); else this.o.renderer.render(this.scene, this.camera); }; let bare = false; const clean = () => { if (!bare && this.city?.mode === "photo" && this.city.state === "on") { bare = true; this.city.hide(true); draw(); } return el; };
+    const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: hand ? c.position : this.head, yaw: hand ? c.rotation.y : this.yaw, pitch: hand ? c.rotation.x : this.pitch, sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => cr?.posed() ?? [], get canvas() { return clean(); } };
     if (hand) { this.aim1 = false; this.moments.add(s, Math.min(75, c.fov)); } else this.moments.watch(now, s);
+    if (bare) { this.city!.hide(false); draw(); }
   }
   async people(amount: Amount): Promise<boolean> {
     if (!this.world || !this.ground) return false;
@@ -684,6 +699,7 @@ export class Visit {
   private orbit: Orbit | null = null; private back: { p: THREE.Vector3; yaw: number; pitch: number } | null = null; private leaving = false;
   /** Aerial flight round the building, on and off. The visitor comes back to where he was. */
   async overfly() {
+    if (this.roam && !this.roam.own) { const up = !!this.orbit; this.quit(); if (!up && this.busy) return; }
     if (this.orbit) { if (this.leaving) return; this.leaving = true; this.set({ veil: true }); await new Promise((ok) => setTimeout(ok, 280)); this.leaving = false; if (this.dead) return; this.grounded(); this.set({ veil: false }); return; }
     if (this.busy || !this.world || !this.entry || this.remote || this.leaving) return; if (this.flight) this.skip(); this.stopTour(); this.move = null; this.lookOff(); if (this.ui.xray) this.xray(false);
     this.leaving = true; this.set({ veil: true }); await new Promise((ok) => setTimeout(ok, 280)); this.leaving = false; if (this.dead || this.remote || !this.world) return; if (this.busy) { this.set({ veil: false }); return; }
@@ -696,29 +712,45 @@ export class Visit {
   private circle(dt: number) {
     const o = this.orbit!, { p, to, moving } = o.tick(dt, performance.now()), a = this.aim(to, p); this.camera.position.copy(p); this.camera.rotation.set(a.pitch, a.yaw, 0); this.yaw = a.yaw; if (moving) this.dirty = 3;
   }
-  private stopTour() { if (this.orbit) this.grounded(); if (this.tour || this.ui.planning || this.ui.mode === "tour") { const x = this.tour?.x; this.tour = null; if (x) this.xray(false); this.set({ mode: "walk", planning: false }); } }
+  private roam: Roam | null = null;
+  /** Ends the guided tour from outside: a tool was opened, say. */
+  takeOver() { if (this.roam) { if (this.orbit) this.quit(); else this.stopTour(); } }
+  private quit() { const r = this.roam; if (!r) return; this.roam = null; r.end(); if (this.tour?.x) this.xray(false); this.tour = null; this.set({ roam: null, planning: false, ...(this.ui.mode === "tour" ? { mode: "walk" as const } : {}) }); }
+  private stopTour() { if (this.roam && !this.roam.own) this.quit(); if (this.orbit) this.grounded(); if (this.tour || this.ui.planning || this.ui.mode === "tour") { const x = this.tour?.x; this.tour = null; if (x) this.xray(false); this.set({ mode: "walk", planning: false }); } }
   /** The visitor took over: whatever was moving by itself stops. */
-  private manual() { if (this.ride) return; if (this.sit) { this.getUp(); return; } this.move = null; if (this.flight) this.skip(); this.stopTour(); }
+  private manual() { if (this.ride) { this.quit(); return; } if (this.sit) { this.getUp(); return; } this.move = null; if (this.flight) this.skip(); this.stopTour(); }
   /** A click or tap on the scene, before anything else: true when it was used (it closed a menu, say). */
   onTap: (() => boolean) | null = null;
+  /** On and off. It goes on for as long as nobody interrupts it (roam.ts). */
   async guide() {
-    if (this.orbit) this.grounded();
-    if (this.tour || this.ui.planning) { this.stopTour(); return; }
-    if (this.busy) return;
-    if (this.flight) this.skip();
-    if (!this.ground || !this.entry) return;
+    if (this.roam) { this.takeOver(); return; }
+    if (this.orbit) this.grounded(); if (this.busy || !this.ground || !this.entry) return; if (this.flight) this.skip(); this.move = null; this.lookOff();
     if (!this.ground.covered(this.feet)) this.stand(this.entry.p, this.entry.yaw);
-    this.set({ planning: true, mode: "tour" });
-    const alive = () => !this.dead && this.ui.planning; let plan = await this.ground.plan(this.feet, alive);
-    if (!plan || !alive()) return;
-    const others = this.world!.storeys.filter((x) => this.worth(x) && Math.abs(x.y - plan!.level) > 1.8).length, max = others ? 5 : 12; let { legs, end } = await plan.tour(this.feet, max); if (!alive()) return;
-    if (!legs.length && this.entry.p.distanceTo(this.feet) > 3) { // nowhere to go from here: the tour starts at the main door
-      this.stand(this.entry.p, this.entry.yaw); plan = await this.ground.plan(this.feet, alive); if (!plan || !alive()) return; ({ legs, end } = await plan.tour(this.feet, max)); if (!alive()) return;
+    const v = this, eye = () => v.head.clone(), rel = (p: THREE.Vector3) => p.clone().sub(v.o.origin), level = (y: number) => v.world!.storeys.reduce((b, x, i, l) => (Math.abs(x.y - y) < Math.abs(l[b]!.y - y) ? i : b), 0);
+    const r = this.roam = new Roam({
+      get ui() { return v.ui; }, touch: v.touch, storeys: v.world!.storeys, worth: (i) => v.worth(v.world!.storeys[i]!), hereAt: () => level(v.feet.y),
+      walkFrom: (n) => v.walkFrom(n), storey: (i) => v.storey(i), overfly: () => v.overfly(), people: (a) => v.people(a), person: (id) => v.person(id), behind: (on) => v.behind(on), hour: (h) => v.hour(h), paint: (a, k) => v.paint(a, k), around: (m, k) => v.around(m, k),
+      wander: async (i) => {
+        const S = v.world!.storeys[i]!, l = v.world!.doors.filter((d) => !d.closet && !d.flap && Math.abs(d.base - S.y) < 0.8 && d.center.distanceTo(v.feet) > 6), d = l[Math.floor(Math.random() * l.length)]; if (!d) return false;
+        for (const k of [1.2, -1.2]) if (await r.act(() => v.dropAt(d.center.x + d.normal.x * k, d.center.z + d.normal.z * k, i))) { v.roam && v.set({ mode: "tour" }); while (v.hop || v.move) { await new Promise((ok) => setTimeout(ok, 150)); if (v.dead) return true; } return v.ground!.covered(v.feet); } return false;
+      },
+      probe: (dir) => { const h = v.ground?.cast(eye(), dir, 14); return h ? { p: rel(h.point), n: h.normal.clone() } : null; }, facing: () => ({ ahead: new THREE.Vector3(-Math.sin(v.yaw), 0, -Math.cos(v.yaw)), right: new THREE.Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw)) }),
+      props: (l) => v.notes.lend(l), say: (t) => { if (v.roam) v.set({ roam: t }); }, spin: (dt) => { v.wantYaw += dt * 0.3; v.wantPitch += (-0.12 - v.wantPitch) * damp(2, dt); v.dirty = 3; },
+    });
+    this.set({ mode: "tour", roam: "" }); await r.next();
+  }
+  /** The rooms of the floor where the visitor is, and then up to `floors` others by stair or lift. False: nowhere to go. */
+  private async walkFrom(floors: number): Promise<boolean> {
+    if (!this.ground || !this.entry) return false; const r = this.roam; this.set({ planning: true, mode: "tour" });
+    const alive = () => !this.dead && this.roam === r && this.ui.planning; let plan = await this.ground.plan(this.feet, alive); if (!alive()) return true;
+    const others = floors > 0 && plan ? this.world!.storeys.filter((x) => this.worth(x) && Math.abs(x.y - plan!.level) > 1.8).length : 0, max = others ? 3 : 5; let { legs, end } = plan ? await plan.tour(this.feet, max) : { legs: [] as THREE.Vector3[][], end: 0 }; if (!alive()) return true;
+    if (!legs.length && this.entry.p.distanceTo(this.feet) > 3) { // nowhere to go from here: on from the main door
+      this.stand(this.entry.p, this.entry.yaw); plan = await this.ground.plan(this.feet, alive); if (!alive()) return true; if (plan) ({ legs, end } = await plan.tour(this.feet, max)); if (!alive()) return true;
     }
-    if (!legs.length) { this.set({ planning: false, mode: "walk" }); return; }
-    const t: Tour = { legs: this.glances(legs.map((p) => ({ p }))), leg: 0, at: 0, turn: 0, v: 0, x: 0, done: !others }; this.tour = t;
-    this.set({ planning: false });
-    if (others) void this.onward(t, plan, end).finally(() => { t.done = true; });
+    if (!legs.length || !plan) { this.set({ planning: false }); return false; }
+    const t: Tour = { legs: this.glances(legs.map((p) => ({ p }))), leg: 0, at: 0, turn: 0, v: 0, x: 0, done: !others }; this.tour = t; this.set({ planning: false });
+    if (others) void this.onward(t, plan, end, floors).finally(() => { t.done = true; });
+    return true;
   }
   /** Storeys worth a visit: those with rooms. */
   private worth(s: World["storeys"][number]) { return !s.roof && s.doors >= Math.max(3, Math.max(...this.world!.storeys.map((x) => x.doors)) * 0.08); }
@@ -729,14 +761,14 @@ export class Visit {
     return l;
   }
   /** Works out the rest of the tour while its first floor is being walked: other floors, by stair and by lift in turn. */
-  private async onward(t: Tour, plan: Plan, end: number) {
+  private async onward(t: Tour, plan: Plan, end: number, floors: number) {
     const g = this.ground!, S = this.world!.storeys, seen = new Set<number>(), alive = () => !this.dead && this.tour === t, floorOf = (y: number) => S.reduce((b, s, i) => (Math.abs(s.y - y) < Math.abs(S[b]!.y - y) ? i : b), 0);
-    for (let n = 0; n < 3; n++) {
+    for (let n = 0; n < floors; n++) {
       const here = floorOf(plan.level); seen.add(here); const y0 = plan.level, left = S.map((_, i) => i).filter((i) => !seen.has(i) && this.worth(S[i]!) && Math.abs(S[i]!.y - y0) > 1.8), ground = this.world!.groundY - 1.5;
       const most = Math.max(...S.map((x) => x.doors)), rank = (i: number) => (S[i]!.y < ground ? 2 : 0) + (S[i]!.doors < most * 0.25 ? 1 : 0), // floors with rooms first; plant rooms and basements last
         near = [...left.filter((i) => S[i]!.y > y0).slice(0, 1), ...left.filter((i) => S[i]!.y < y0).slice(-1)].sort((a, b) => rank(a) - rank(b)), high = [...left].sort((a, b) => rank(a) - rank(b) || S[b]!.y - S[a]!.y);
-      const stairs = near.map((i) => ({ i, lift: false })), lifts = high.map((i) => ({ i, lift: true })); let found: { plan: Plan; end: number; legs: TourLeg[] } | null = null;
-      for (const c of n % 2 ? [...lifts, ...stairs] : [...stairs, ...lifts]) {
+      const first = Math.random() < 0.5 ? 1 : 0, stairs = near.map((i) => ({ i, lift: false })), lifts = high.map((i) => ({ i, lift: true })); let found: { plan: Plan; end: number; legs: TourLeg[] } | null = null;
+      for (const c of (n + first) % 2 ? [...lifts, ...stairs] : [...stairs, ...lifts]) {
         const way = c.lift ? this.byLift(plan, end, S[c.i]!.y) : await g.climb(plan, end, S[c.i]!.y, alive).then((r) => r && { legs: [{ p: plan.path(end, r.foot), pass: true }, { p: r.path, pass: true, stair: true }] as TourLeg[], to: r.path[r.path.length - 1]! }); if (!alive()) return;
         if (!way) continue;
         const p = await g.plan(way.to, alive, 4, 12); if (!p || !alive()) return;
@@ -788,7 +820,7 @@ export class Visit {
   }
   /** Live presentation: show the presenter's scene (null = walk on alone from here). */
   follow(s: VisitState | null) {
-    if (!s) { this.remote = null; if (this.ui.mode === "follow") { this.land(); this.set({ mode: "walk" }); this.aside(); } return; }
+    if (s) this.quit(); if (!s) { this.remote = null; if (this.ui.mode === "follow") { this.land(); this.set({ mode: "walk" }); this.aside(); } return; }
     const first = !this.remote; this.remote = s;
     if (this.ui.mode !== "follow") { this.orbit = null; this.back = null; this.flight = null; this.move = null; this.tour = null; this.set({ mode: "follow", planning: false }); }
     if (this.world) { this.apply(s); if (first) this.jump(s); }
@@ -851,14 +883,14 @@ export class Visit {
     // With the mouse in charge of the view, the wheel button turns the X-ray on and off. No page scrolling comes with it.
     on<MouseEvent>(el, "mousedown", (e) => { if (e.button === 1) { e.preventDefault(); if (this.ui.phase === "ready" && this.ui.look !== "off" && this.ui.mode !== "follow" && !this.busy) this.xray(!this.ui.xray); } });
     on<MouseEvent>(el, "auxclick", (e) => e.preventDefault());
-    on<PointerEvent>(el, "pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 1) return; (document.activeElement as HTMLElement | null)?.blur?.(); if (down || this.ui.mode === "follow") return; down = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), far: false }; try { el.setPointerCapture(e.pointerId); } catch { /* synthetic event */ } });
+    on<PointerEvent>(el, "pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 1) return; (document.activeElement as HTMLElement | null)?.blur?.(); if (down || this.ui.mode === "follow") return; if (this.roam && (this.orbit || this.busy)) this.quit(); down = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), far: false }; try { el.setPointerCapture(e.pointerId); } catch { /* synthetic event */ } });
     on<PointerEvent>(el, "pointermove", (e) => {
       if (!down || e.pointerId !== down.id || this.flight || this.hop) return;
       if (this.orbit) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (!down.far && Math.hypot(dx, dy) < 5) return; down.far = true; down.x = e.clientX; down.y = e.clientY; this.orbit.drag(dx * 0.005, dy * 0.12 * Math.max(1, this.orbit.ui.dist / 120)); this.set({ orbit: { ...this.orbit.ui } }); return; }
       if (this.ui.look !== "off" && e.pointerType === "mouse") { if (this.ui.look === "free" && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) down.far = true; return; }
       const dx = e.clientX - down.x, dy = e.clientY - down.y;
       if (!down.far && Math.hypot(dx, dy) < 5) return;
-      if (!down.far) { down.far = true; this.dragging = true; if (this.tour) this.stopTour(); }
+      if (!down.far) { down.far = true; this.dragging = true; if (this.tour || this.roam) this.stopTour(); }
       const k = 1.9 / Math.max(el.clientHeight, 300);
       const s = e.pointerType === "touch" ? -1.25 : 1; // a finger points where to look; the mouse drags the scene, as in street views
       this.wantYaw += dx * k * s; this.wantPitch = Math.max(-1.35, Math.min(1.35, this.wantPitch + dy * k * s));
@@ -885,6 +917,7 @@ export class Visit {
         e.preventDefault(); if (t?.tagName === "BUTTON") t.blur(); if (!e.repeat) { const n = this.near; if (this.sit) this.getUp(); else if (!n) this.useDoor(); else if (n.lift.stops.length === 2) this.lift(1 - n.at); else this.lookOff(); } return;
       }
       if (this.near && /^(Digit|Numpad)[1-9]$/.test(e.code)) { this.lift(+e.code.slice(-1) - 1); return; }
+      if (this.orbit && this.roam && MOVE.has(e.code)) this.quit();
       if (this.orbit && MOVE.has(e.code)) { e.preventDefault(); const k = e.code; if (/Left|KeyA/.test(k)) this.orbit.drag(-0.06, 0); else if (/Right|KeyD/.test(k)) this.orbit.drag(0.06, 0); else this.orbit.drag(0, (/Up|KeyW/.test(k) ? 0.02 : -0.02) * this.orbit.ui.dist); this.set({ orbit: { ...this.orbit.ui } }); return; }
       if (e.code === "KeyV" && !e.repeat && !e.ctrlKey && !e.metaKey) { this.behind(!this.ui.third); return; }
       if (MOVE.has(e.code)) { e.preventDefault(); if (!e.repeat) this.manual(); this.keys.add(e.code); this.dirty = 3; }
@@ -963,7 +996,7 @@ export class Visit {
       this.w = W; this.h = H; if (this.o.renderer.getPixelRatio() !== this.ratio()) this.o.renderer.setPixelRatio(this.ratio()); this.o.renderer.setSize(W, H, false); this.camera.aspect = W / H; this.camera.fov = W < H ? 78 : 68; this.camera.updateProjectionMatrix();
       this.composer?.setPixelRatio(this.o.renderer.getPixelRatio()); this.composer?.setSize(W, H); this.dirty = 3;
     }
-    if (!this.world || !this.ground) return;
+    if (!this.world || !this.ground) return; this.roam?.tick(dt);
     const before = this.camera.matrixWorld.elements.slice();
     if (this.sit && (this.remote || this.orbit || this.flight || this.hop || this.ride || this.tour)) this.unseat();
     if (this.remote) this.track(dt); else if (this.orbit) this.circle(dt); else if (this.flight) this.fly(dt); else if (this.hop) this.hopping(dt); else if (this.ride) { this.turnEyes(dt); this.riding(dt); this.place(dt); } else { this.turnEyes(dt); if (this.sit) this.sitting(dt); else if (this.tour) this.walkTour(dt); else if (this.move) this.glide(dt); else { this.walk(dt); this.carried(dt); } this.place(dt); }
@@ -1229,7 +1262,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
   private walkTour(dt: number) {
     const t = this.tour!, step = t.legs[t.leg], leg = step?.p; this.dirty = 3;
     if (t.x > 0 && (t.x -= dt) <= 0) { t.x = 0; this.xray(false, true); }
-    if (!step || !leg) { if (t.done) this.stopTour(); else { this.wantYaw += dt * 0.25; this.wantPitch *= 1 - damp(2, dt); } return; } // the next floor is still being worked out
+    if (!step || !leg) { if (t.done) { if (t.x > 0) this.xray(false, true); this.tour = null; const r = this.roam; if (r) void r.next(); else this.stopTour(); } else { this.wantYaw += dt * 0.25; this.wantPitch *= 1 - damp(2, dt); } return; } // the next floor is still being worked out
     const see = () => { if (!this.ui.xray) { this.xray(true, true); t.x = 7.5; } };
     if (step.see === "way" && t.at === 0 && t.turn <= 0) { step.see = undefined; see(); }
     if (t.turn > 0) { const s = Math.min(1, t.turn / 0.8, (6.5 - t.turn) / 0.8 + 0.05); this.wantYaw += dt * 0.62 * Math.max(0, s); this.wantPitch *= 1 - damp(2, dt); t.turn -= dt; if (t.turn <= 0) { t.leg++; t.at = 0; t.v = 0; } return; }
@@ -1243,7 +1276,7 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     while (go > 0 && t.at < leg.length - 1) { const q = leg[t.at + 1]!, d = Math.hypot(q.x - this.feet.x, q.z - this.feet.z); if (d <= go + 0.01) { this.feet.x = q.x; this.feet.z = q.z; go -= d; t.at++; } else { this.feet.x += ((q.x - this.feet.x) / d) * go; this.feet.z += ((q.z - this.feet.z) / d) * go; slope = ((q.y - this.feet.y) / d) * go; go = 0; } }
     const y = this.ground!.height(this.feet.x, this.feet.y, this.feet.z, 0.5); if (lift) this.feet.y = lift.top(this.feet.x, this.feet.z); else if (y !== null) this.feet.y = y; else this.feet.y += slope; // over a gap in the stair
     if (t.at < leg.length - 1) return;
-    if (!step.pass) { t.turn = 6.5; if (step.see === "stop") { step.see = undefined; see(); } return; }
+    if (!step.pass) { t.turn = 6.5; if (step.see === "stop") { step.see = undefined; see(); this.notes.lend([]); this.roam && this.set({ roam: "Raio X" }); } else this.roam?.room(); return; }
     t.leg++; t.at = 0; if (step.ride) { t.v = 0; if (this.ui.xray) this.xray(false); t.x = 0; this.board(step.ride.lift, step.ride.from, step.ride.lift.stops[step.ride.to]!); }
   }
   private ahead(leg: THREE.Vector3[], at: number, d: number) { let p = this.feet; for (let i = at + 1; i < leg.length; i++) { const s = p.distanceTo(leg[i]!); if (s >= d) return p.clone().lerp(leg[i]!, d / s); d -= s; p = leg[i]!; } return p.clone(); }

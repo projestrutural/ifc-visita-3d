@@ -1,0 +1,89 @@
+// The guided tour with no end: walks the rooms of a floor, changes floor (stairs, lift, across the plan), goes up to the roof, flies round the
+// building and comes back, until the visitor takes over. On the way it shows what the tour can do: sun, finishes, people, third person, X-ray,
+// measures and comments. Whatever it changed goes back to how it was when it ends.
+import * as THREE from "three";
+import type { Sketch } from "../sketch";
+import { newSketchId } from "../sketch";
+import type { Amount } from "./crowd";
+import { CEILINGS, DOORS, FLOORS, WALLS } from "./finishes";
+import { f2, measure, type Spot } from "./measures";
+import { PEOPLE } from "./people";
+import type { VisitUi } from "./visit";
+
+/** What the director needs from the visit. */
+export interface Stage {
+  readonly ui: VisitUi; readonly touch: boolean; readonly storeys: readonly { name: string; y: number; roof?: boolean }[]; worth(i: number): boolean; hereAt(): number;
+  /** rooms of the floor where the visitor is; false = nowhere to go */ walkFrom(floors: number): Promise<boolean>;
+  storey(i: number): Promise<void>; /** crosses the plan to somewhere else of a floor */ wander(i: number): Promise<boolean>; overfly(): Promise<void>; people(a: Amount): Promise<boolean>; person(id: string): Promise<boolean>; behind(on: boolean): void;
+  hour(h: number): void; paint(s: "floor" | "wall" | "ceiling" | "door", k: string): void; around(m: "none" | "blocks" | "photo", keep?: boolean): void;
+  /** distance to what lies in a direction, from the eyes */ probe(dir: THREE.Vector3): Spot | null; facing(): { ahead: THREE.Vector3; right: THREE.Vector3 }; /** sketches of the tour, never saved */ props(l: Sketch[]): void; say(t: string): void; spin(dt: number): void;
+}
+type Trick = "sun" | "crowd" | "wall" | "floor" | "ceiling" | "door" | "who" | "measure" | "comment";
+const pick = <T,>(l: readonly T[]): T => l[Math.floor(Math.random() * l.length)]!, shuffle = <T,>(l: T[]) => { for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j]!, l[i]!]; } return l; };
+const clock = (h: number) => `${Math.floor(h)}h${String(Math.floor((h % 1) * 60)).padStart(2, "0")}`;
+
+export class Roam {
+  /** the director itself is giving an order: it does not end the tour */ own = false; private over = false;
+  private readonly was: VisitUi; /** what it changed, and to what: a later choice of the visitor stays */ private readonly touched = new Map<string, unknown>(); private deck: Trick[] = []; private step = 0; private left = 0; private stay: "fly" | "roof" | null = null; private readonly seen = new Map<number, number>(); private sunTo: number | null = null; private sunDue = 0; private sunAt = -1; private thirdLeft = 0; private failed = 0; private hush = 0;
+  constructor(private readonly v: Stage) { this.was = { ...v.ui }; }
+  /** The order comes from here, and not from the visitor. */
+  act<T>(f: () => T): T { this.own = true; try { return f(); } finally { this.own = false; } }
+  private note(t: string, s = 7) { this.v.say(t); this.hush = s; }
+
+  /** The rooms of this part were seen: on to something else. */
+  async next(): Promise<void> {
+    if (this.over) return; this.v.props([]); const S = this.v.storeys, roof = S.findIndex((s) => s.roof), plan = ["walk", "fly", "go", "walk", "roof", "go", "walk", "go", "walk"][this.step++ % 9]!;
+    if (this.failed > 8) return; // nowhere to go in this model: stays looking around
+    if (plan === "walk") {
+      const h = this.v.hereAt(); this.seen.set(h, (this.seen.get(h) ?? 0) + 1); const ok = await this.act(() => this.v.walkFrom(this.step % 2)); if (this.over) return;
+      if (ok) { this.failed = 0; return; } this.failed++;
+    } else if (plan === "go") {
+      const h = this.v.hereAt(), l = S.map((_, i) => i).filter((i) => this.v.worth(i)), to = l.filter((i) => i !== h).sort((a, b) => (this.seen.get(a) ?? 0) - (this.seen.get(b) ?? 0) || Math.random() - 0.5)[0] ?? h;
+      this.note(to === h ? "Mudando de lugar" : `Indo para ${S[to]?.name ?? "outro pavimento"}`); if (!await this.act(() => this.v.wander(to)) && to !== h && !this.over) await this.act(() => this.v.storey(to));
+    } else if (plan === "roof" && roof >= 0) {
+      await this.act(() => this.v.storey(roof)); if (this.over) return; this.stay = "roof"; this.left = 14; if (!this.sun("Na cobertura · ")) this.note("Na cobertura"); return;
+    } else if (plan === "fly") {
+      const c = this.v.ui.city; if (c.place && c.mode === "none") { const m = c.key ? "photo" : "blocks"; this.touched.set("city", m); this.v.around(m, false); }
+      this.back(); await this.act(() => this.v.overfly()); if (this.over) return; if (this.v.ui.mode === "fly") { this.stay = "fly"; this.left = 24; if (!this.sun("Vista aérea · ")) this.note("Vista aérea"); return; }
+    }
+    if (!this.over) return this.next();
+  }
+  tick(dt: number) {
+    if (this.hush > 0 && (this.hush -= dt) <= 0) this.v.say("");
+    if (this.sunTo !== null && (this.sunDue -= dt) <= 0) { this.sunDue = this.v.touch ? 1.2 : 0.2; const h = this.v.ui.hour, d = this.sunTo - h, k = this.v.touch ? 0.9 : 0.16; if (Math.abs(d) <= k) { this.v.hour((this.sunAt = this.sunTo)); this.sunTo = null; } else this.v.hour(h + Math.sign(d) * k); }
+    if (!this.stay) return; if (this.stay === "roof") this.v.spin(dt); if ((this.left -= dt) > 0) return;
+    const s = this.stay; this.stay = null; void (async () => { if (s === "fly") await this.act(() => this.v.overfly()); if (!this.over) await this.next(); })();
+  }
+  /** Standing in a room, looking around. */
+  room() {
+    this.v.props([]); if (this.thirdLeft > 0 && --this.thirdLeft === 0) this.back();
+    if (!this.deck.length) this.deck = shuffle<Trick>(["sun", "crowd", "wall", "floor", "ceiling", "door", "who", "measure", "comment", "measure"]);
+    for (let n = this.deck.length; n-- > 0;) if (this.show(this.deck.pop()!)) return;
+  }
+  private show(t: Trick): boolean {
+    const v = this.v, u = v.ui; if (u.xray) return false;
+    if (t === "sun") return this.sun();
+    if (t === "crowd") { const l: Amount[] = v.touch ? ["few", "some"] : ["some", "several"], a = pick(l.filter((x) => x !== u.crowd)); this.touched.set("crowd", a); void v.people(a); this.note(u.crowd === "none" ? "Chegam as pessoas" : "Mudando o movimento"); return true; }
+    if (t === "wall" || t === "floor" || t === "ceiling" || t === "door") {
+      if (u.skin[t as keyof typeof u.skin]) return false; // a photographed texture chosen by somebody stays
+      const all = { wall: WALLS, floor: FLOORS, ceiling: CEILINGS, door: DOORS }[t] as Record<string, { label: string }>, now = t === "door" ? u.leaf : u[t], k = pick(Object.keys(all).filter((x) => x !== now));
+      this.touched.set(t, k); v.paint(t, k); this.note(`${{ wall: "Paredes", floor: "Piso", ceiling: "Forro", door: "Portas" }[t]}: ${all[k]!.label}`); return true;
+    }
+    if (t === "who") { const p = pick(PEOPLE.filter((x) => !x.job && x.id !== u.who)); this.touched.set("who", p.id); this.thirdLeft = 3; void v.person(p.id); this.note(`Personagem: ${p.label}`); return true; }
+    const { ahead, right } = v.facing(), up = new THREE.Vector3(0, 1, 0), top = v.probe(up), low = v.probe(up.clone().negate()), high = top && low ? top.p.y - low.p.y : 0;
+    if (t === "comment") { const w = v.probe(ahead); if (!w || !low) return false; const name = v.storeys[v.hereAt()]?.name ?? "", p = w.p.clone().addScaledVector(ahead, -0.05); p.y = low.p.y + 1.9;
+      v.props([{ id: newSketchId(), kind: "text", color: "#2f6bff", points: [p.toArray() as [number, number, number]], text: [name, high > 1.8 && high < 9 ? `pé-direito ${f2(high, 2)} m` : ""].filter(Boolean).join(" · "), basis: { right: right.toArray() as [number, number, number], up: [0, 1, 0] }, created: new Date().toISOString() }]); this.note("Comentário no modelo"); return true; }
+    const a = v.probe(right), b = v.probe(right.clone().negate()), l: Sketch[] = []; if (a && b) { a.p.addScaledVector(ahead, 1.2); b.p.addScaledVector(ahead, 1.2); const m = measure("dist", [a, b]); if (m) l.push(m); }
+    if (top && low && high > 1.8 && high < 9) { const m = measure("dist", [{ ...low, p: low.p.clone().addScaledVector(ahead, 1.6) }, { ...top, p: top.p.clone().addScaledVector(ahead, 1.6) }]); if (m) l.push(m); }
+    if (!l.length) return false; v.props(l); this.note("Medidas do ambiente"); return true;
+  }
+  private sun(where = ""): boolean { const { rise, set } = this.v.ui.day, h = this.v.ui.hour, to = pick([rise + 1, 10.5, 13, set - 1, set + 0.2].filter((x) => Math.abs(x - h) > 1.5 && x > 4 && x < 21)); if (!to) return false; this.touched.set("hour", null); this.sunTo = Math.round(to * 10) / 10; this.note(`${where}Sol das ${clock(this.sunTo)}`); return true; }
+  /** Back into the visitor's own eyes. */
+  private back() { this.thirdLeft = 0; if (this.touched.has("who") && this.v.ui.third && !this.was.third) this.act(() => this.v.behind(false)); }
+  end() {
+    if (this.over) return; this.over = true; const v = this.v, w = this.was, t = this.touched; v.props([]); v.say("");
+    const u = v.ui, mine = (k: string, now: unknown) => t.has(k) && t.get(k) === now;
+    if (t.has("hour") && (this.sunTo !== null || u.hour === this.sunAt)) v.hour(w.hour); for (const s of ["wall", "floor", "ceiling"] as const) if (mine(s, u[s]) && !u.skin[s]) v.paint(s, w[s]); if (mine("door", u.leaf) && !u.skin.door) v.paint("door", w.leaf);
+    if (mine("crowd", u.crowd)) void v.people(w.crowd); if (mine("city", u.city.mode)) v.around(w.city.mode, false); if (mine("who", u.who)) void v.person(w.who).then(() => v.behind(w.third));
+  }
+}

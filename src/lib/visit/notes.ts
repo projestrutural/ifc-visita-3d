@@ -20,9 +20,12 @@ export class Notes {
   /** A sketch touched with no tool in hand. */ onPick: ((id: string) => void) | null = null;
   constructor(private readonly o: { renderer: THREE.WebGLRenderer; camera: THREE.PerspectiveCamera; origin: THREE.Vector3; ground: () => Ground | null; xray: () => boolean; far: () => boolean; redraw: () => void }) { this.scene.add(this.ink); }
   get busy() { return !!this.pen; }
+  private own: Sketch[] = []; private extra: Sketch[] = [];
+  /** Shown by the guided tour for a moment; they belong to nobody. */
+  lend(l: Sketch[]) { if (!l.length && !this.extra.length) return; this.extra = l; this.show(this.own, this.selected); }
   /** The list to draw, in metres from the shared origin. */
-  show(list: Sketch[], selected: string | null) {
-    this.selected = selected; for (const m of this.marks) this.drop(m); const used = new Set<string>(), r = this.o.renderer.domElement, before = new Map(this.marks.map((m) => [m.sk.id, m.seen]));
+  show(own: Sketch[], selected: string | null) {
+    this.own = own; const list = [...own, ...this.extra]; this.selected = selected; for (const m of this.marks) this.drop(m); const used = new Set<string>(), r = this.o.renderer.domElement, before = new Map(this.marks.map((m) => [m.sk.id, m.seen]));
     this.marks = list.map((sk) => {
       const group = new THREE.Group(); group.position.copy(this.o.origin); for (const k of buildSketchObjects(group, [sk], selected, this.tex, r.clientWidth, r.clientHeight, this.o.redraw)) used.add(k);
       const tags: Mark["tags"] = []; group.traverse((x) => { const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) m.toneMapped = false; const s = x as THREE.Sprite; if (s.isSprite && s.material.sizeAttenuation) tags.push({ s, w: s.scale.x, h: s.scale.y, em: (s.userData["em"] as number) || 8 }); });

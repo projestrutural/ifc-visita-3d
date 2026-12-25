@@ -8,7 +8,7 @@ Página: https://projestrutural.github.io/ifc-visita-3d/
 - Andar com teclado e mouse ou com os controles de toque; 3ª pessoa com 14 personagens.
 - Portas de giro, de correr, de enrolar e de elevador; catracas, cancelas, balcões com tampo que levanta e shafts que só mostram o interior.
 - Elevadores, escadas, mapa com mudança de posição e menu de pavimentos.
-- Passeio guiado por vários pavimentos, com escada, elevador e momentos de Raio X.
+- Passeio sem fim, até alguém interromper: ambientes, pavimentos, escada, elevador, cobertura e voo, mostrando sol, acabamentos, pessoas, personagens, Raio X, medidas e comentários (`src/lib/visit/roam.ts`).
 - Raio X, acabamentos, sol por cidade e hora.
 - Incluir e excluir modelos IFC durante a visita.
 

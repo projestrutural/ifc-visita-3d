@@ -118,10 +118,10 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
               {ui.look === "off" ? <><dt>Clique na cena</dt><dd>Olhar com o mouse</dd></> : <><dt>Botão do meio</dt><dd>Raio X</dd><dt><kbd>Esc</kbd></dt><dd>Soltar o mouse</dd></>}
             </dl>
           </div>)}
-      {ready && ui.mode === "walk" && hint && keys === "gone" && !touch && <div className="v-note">{ui.look === "off" ? "Clique na cena para olhar com o mouse · setas ou W A S D para andar · Shift corre · A e D, ou Z + ← →, andam de lado" : "W A S D ou setas para andar, também de lado · Shift corre · clique para ir até o ponto · Esc solta o mouse para usar o menu"}</div>}
-      {ready && ui.mode === "walk" && ui.xray && (!hint || (!touch && keys !== "gone")) && !(touch && keys !== "gone") && <div className="v-note">Raio X: você atravessa as paredes</div>}
-      {ready && ui.mode === "tour" && <div className="v-note">{ui.planning ? "Planejando o passeio…" : "Passeio guiado · clique para assumir o controle"}</div>}
-      {ready && flying && ui.orbit && !open && <FlyPanel visit={visit!} o={ui.orbit} touch={touch} />}
+      {ready && ui.mode === "walk" && ui.roam === null && hint && keys === "gone" && !touch && <div className="v-note">{ui.look === "off" ? "Clique na cena para olhar com o mouse · setas ou W A S D para andar · Shift corre · A e D, ou Z + ← →, andam de lado" : "W A S D ou setas para andar, também de lado · Shift corre · clique para ir até o ponto · Esc solta o mouse para usar o menu"}</div>}
+      {ready && ui.mode === "walk" && ui.roam === null && ui.xray && (!hint || (!touch && keys !== "gone")) && !(touch && keys !== "gone") && <div className="v-note">Raio X: você atravessa as paredes</div>}
+      {ready && ui.roam !== null && ui.mode !== "enter" && <div className="v-note">{ui.planning ? "Planejando o passeio…" : `Passeio${ui.roam ? ` · ${ui.roam}` : " guiado"} · clique para assumir o controle`}</div>}
+      {ready && flying && ui.orbit && !open && ui.roam === null && <FlyPanel visit={visit!} o={ui.orbit} touch={touch} />}
       {ready && visit && ui.mode !== "enter" && !flying && <Minimap visit={visit} ui={ui} />}
       {ready && touch && !follow && (!open || (noting && !note) || open === "chat") && ui.mode !== "enter" && !flying && <><Stick label="Andar" icon="walk" onMove={(x, y) => visit?.stick(x, y)} /><Stick right label="Olhar" icon="eye" onMove={(x, y) => visit?.gaze(x, y)} /></>}
       {ready && ui.look === "lock" && <i className="v-dot" aria-hidden="true" />}
@@ -164,7 +164,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
       {ready && adding && (adding.ask || adding.status) && <div className="v-add" role="status">{adding.ask ? <><span>{adding.ask.text}</span><div className="v-opts"><button className="on" onClick={adding.ask.onYes}>{adding.ask.yes}</button><button onClick={adding.ask.onNo}>{adding.ask.no}</button></div></> : <span>{adding.status}</span>}</div>}
       <div className="v-dock">
         {ready && !follow && <>
-          <button className={ui.mode === "tour" ? "on" : ""} aria-pressed={ui.mode === "tour"} onClick={() => { setOpen(null); void visit?.guide(); }}><Ic n="guide" /><span>Passeio</span></button>
+          <button className={ui.roam !== null ? "on" : ""} aria-pressed={ui.roam !== null} title="Passeia sozinho pelo prédio, sem parar, até você interromper" onClick={() => { setOpen(null); void visit?.guide(); }}><Ic n="guide" /><span>Passeio</span></button>
           <button className={flying ? "on" : ""} aria-pressed={flying} onClick={() => { setOpen(null); void visit?.overfly(); }}><Ic n="drone" /><span>Voo aéreo</span></button>
           <button className={ui.third ? "on" : ""} aria-expanded={open === "who"} title="Tecla V liga e desliga" onClick={() => { if (!ui.third) { visit?.behind(true); setOpen("who"); } else tog("who"); }}><Ic n="person" /><span>3ª pessoa</span></button>
           <button className={ui.xray ? "on" : ""} aria-pressed={ui.xray} onClick={() => visit?.xray(!ui.xray)}><Ic n="xray" /><span>Raio X</span></button>

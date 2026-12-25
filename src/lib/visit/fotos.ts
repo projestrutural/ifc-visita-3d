@@ -12,15 +12,16 @@ export interface PhotoParts extends SceneParts { kinds: Map<THREE.Material, stri
 const PHONE = 110e6, MOST = 220e6;
 /** What the server takes (supabase: imagens_mb, 48). */
 const SENT = 46e6;
-export async function packPhotos(s: PhotoParts, list: Moment[], titulo: string): Promise<{ blob: Blob; left: number }> {
+export async function packPhotos(s: PhotoParts, list: Moment[], titulo: string, /** transparent pictures to lay over the finished ones (legenda.ts) */ over: (Blob | null)[] = []): Promise<{ blob: Blob; left: number }> {
   let most = matchMedia("(pointer: coarse)").matches ? PHONE : MOST;
-  for (;;) { const r = await pack(s, list, titulo, most); if (r.blob.size <= SENT) return r; if (most < 12e6) throw new Error("a cena é grande demais"); most = Math.min(most, r.raw) * Math.min(0.85, (SENT / r.blob.size) * 0.92); }
+  for (;;) { const r = await pack(s, list, titulo, most, over); if (r.blob.size <= SENT) return r; if (most < 12e6) throw new Error("a cena é grande demais"); most = Math.min(most, r.raw) * Math.min(0.85, (SENT / r.blob.size) * 0.92); }
 }
-async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number): Promise<{ blob: Blob; left: number; raw: number }> {
+async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number, over: (Blob | null)[]): Promise<{ blob: Blob; left: number; raw: number }> {
   const data: BlobPart[] = []; let at = 0;
   const put = (a: Uint8Array | Float32Array | Uint16Array | Int32Array) => { const from = at, pad = (4 - (a.byteLength % 4)) % 4; data.push(a as BlobPart); if (pad) data.push(new Uint8Array(pad)); at += a.byteLength + pad; return from; };
   // First of all the arrays, so that who only wants to look at the request does not have to open it whole.
   const seen: ([number, number] | null)[] = []; for (const m of list) { const b = await m.shot?.catch(() => null); seen.push(b ? [put(new Uint8Array(await b.arrayBuffer())), b.size] : null); }
+  const tags: ([number, number] | null)[] = []; for (const b of over) tags.push(b ? [put(new Uint8Array(await b.arrayBuffer())), b.size] : null);
   const mats: object[] = [], known = new Map<THREE.Material, number>(), malhas: object[] = [];
   const matOf = async (m: THREE.MeshStandardMaterial) => {
     const k = known.get(m); if (k !== undefined) return k; const tipo = s.kinds.get(m) ?? "", n = mats.length; known.set(m, n); let foto: [number, number] | null = null;
@@ -41,7 +42,7 @@ async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number)
     let c = -1; if (C) { const u = new Uint8Array(n * 3); for (let i = 0; i < n; i++) { u[i] = Math.round(C.getX(i) * 255); u[n + i] = Math.round(C.getY(i) * 255); u[2 * n + i] = Math.round(C.getZ(i) * 255); } c = put(u); }
     malhas.push({ m, v: n, i: ni, de: lo, ate: hi, p: put(q), x: put(x), c }); if (k % 60 === 59) await new Promise((ok) => setTimeout(ok, 0));
   }
-  const vistas = list.map((m, i) => ({ previa: seen[i], p: m.p.toArray(), giro: m.yaw, olhar: m.pitch, campo: m.fov, sol: m.sun.toArray(), ...(m.cut ? { corte: m.cut } : {}), pessoas: m.people.map((h) => ({ quem: h.who, tinta: h.dye, ossos: put(h.bones), n: h.bones.length / 12 })) }));
+  const vistas = list.map((m, i) => ({ previa: seen[i], ...(tags[i] ? { legenda: tags[i] } : {}), p: m.p.toArray(), giro: m.yaw, olhar: m.pitch, campo: m.fov, sol: m.sun.toArray(), ...(m.cut ? { corte: m.cut } : {}), pessoas: m.people.map((h) => ({ quem: h.who, tinta: h.dye, ossos: put(h.bones), n: h.bones.length / 12 })) }));
   const j = new TextEncoder().encode(JSON.stringify({ formato: 1, titulo, rumo: s.bearing, texturas: new URL("texturas/", document.baseURI).href, gente: new URL("pessoas/", document.baseURI).href, materiais: mats, malhas, vistas })), h = new Uint8Array(Math.ceil(j.length / 4) * 4).fill(32); h.set(j);
   const all = new Blob([new Uint8Array([73, 70, 67, 70]), new Uint32Array([1, h.length]), h, ...data]);
   return { blob: await new Response(all.stream().pipeThrough(new CompressionStream("gzip"))).blob(), left, raw: at };

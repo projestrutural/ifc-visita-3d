@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { About, Agree, setRead, wasRead } from "./lib/visit/about-photos";
+import { About, Agree, AskExtras, setRead, wasRead } from "./lib/visit/about-photos";
 import type { Visit } from "./lib/visit/visit";
 import { EXTRA, MOST, type Moment } from "./lib/visit/moments";
 
@@ -29,6 +29,7 @@ export default function PhotoPanel({ api, visit }: { api: PhotoApi; visit: Visit
         {state !== "idle" && <span className="v-cap" role="status">{state === "asking" ? "Conferindo a sua conta…" : state === "packing" ? "Preparando a cena…" : state === "sending" ? `Enviando… ${api.pct ?? 0}%`
           : state === "denied" ? "Sua conta ainda não tem este recurso." : state === "failed" ? `Não foi possível enviar: ${api.error}`
           : <>{list.length === 1 ? "A imagem vai" : `As ${list.length} imagens vão`} para <b>{api.email}</b>{api.width ? `, com ${api.width} × ${Math.round((api.width * 9) / 16)} pixels` : ""}. O modelo visível vai junto, sem criptografia, e é apagado do servidor no fim.</>}</span>}
+        {state === "confirm" && <AskExtras />}
         {state === "confirm" && <Agree on={agree} set={setAgree} />}
         <div className="v-opts">
           {state === "confirm" ? <><button className="on" disabled={!list.length || !agree} onClick={() => { setAgree(false); api.send(); }}>Enviar pedido</button><button onClick={() => { setAgree(false); api.back(); }}>Cancelar</button></>
