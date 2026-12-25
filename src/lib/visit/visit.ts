@@ -44,7 +44,7 @@ interface TourLeg { /** doors on the way, worked out when it begins */ gates?: G
 /** `x`: seconds of X-ray left. `done`: no more legs will come. */
 /** A door on the way: `i` = the stretch that goes through it, `stop` = how far from it to wait. */
 interface Gate { x: Door; c: THREE.Vector3; i: number; stop: number; t?: number; done?: boolean }
-interface Tour { legs: TourLeg[]; leg: number; at: number; turn: number; v: number; x: number; done: boolean }
+interface Tour { legs: TourLeg[]; leg: number; at: number; turn: number; v: number; x: number; done: boolean; /** squares of the floor where it began */ plan?: Plan; /** outside: where the building is, and when that was last worked out */ home?: THREE.Vector3 | null; homeIn?: number; side?: number }
 export interface VisitUi { /** the visitor is in a chair */ seated: boolean; /** finish of the doors */ leaf: DoorFinish; concrete: ConcreteFinish; steel: SteelFinish; /** colours of the structure by function */ palette: PaletteName; /** photographed texture in use, by element */ skin: Partial<Record<Slot, string>>; /** one on its way */ dressing: string | null; /** people in the building, and whether they are still arriving */ crowd: Amount; gathering: boolean; phase: "loading" | "ready" | "empty"; pct: number; mode: "enter" | "walk" | "tour" | "fly" | "follow"; /** the flight round the building */ orbit: OrbitUi | null; planning: boolean; /** the guided tour is on (it only ends when the visitor takes over), and what it is showing */ roam: string | null; veil: boolean; hour: number; xray: boolean; vivid: boolean; /** the view sways with the steps */ sway: boolean; /** a lift within reach, or the one the visitor is in */ lift: { stops: { name: string; here: boolean }[]; /** name of the floor it is going to */ going: string | null } | null; /** seen from behind the visitor */ third: boolean; /** person chosen for the third person view */ who: string; /** the view follows the mouse: pointer held by the page, or free where the page may not hold it */ look: "off" | "lock" | "free"; /** there is structure or services to colour */ technical: boolean; floor: FloorFinish; wall: WallFinish; ceiling: CeilingFinish; storeys: { name: string; y: number }[]; storey: number; dropped: number; /** place, day and north used for the sun; `known` = chosen by someone or read from the file */ sun: SunPlace; known: boolean; /** what stands around the building. `place`: its coordinates are known; `key`: there is a key for the photorealistic city; `wait`: the opening waits for it */ city: { mode: CityMode; state: City["state"]; note: string; credit: string; place: boolean; key: boolean; wait: boolean; lift: number; free: number }; /** what the file itself says */ site: SiteHint; day: { rise: number; set: number; alt: number; az: number }; /** what the space bar would do to the door ahead */ door: "open" | "close" | "raise" | "lower" | "free" | "block" | null }
 export interface VisitOptions { renderer: THREE.WebGLRenderer; host: HTMLElement; sources: VisitSource[]; origin: THREE.Vector3; from: { position: THREE.Vector3; target: THREE.Vector3 }; /** place and north read from the IFC */ site?: SiteHint; /** the building was put on the map in IFC Merger: the neighbourhood comes by itself */ map?: { x?: number; y?: number; zero?: number }; /** where the files of the people come from, when not from the site itself */ people?: PeopleFile; onUi: (u: VisitUi) => void; onState?: (s: VisitState) => void; start?: VisitState; following?: boolean }
 
@@ -773,7 +773,7 @@ export class Visit {
       this.stand(this.entry.p, this.entry.yaw); plan = await this.ground.plan(this.feet, alive); if (!alive()) return true; if (plan) ({ legs, end } = await plan.tour(this.feet, max)); if (!alive()) return true;
     }
     if (!legs.length || !plan) { this.set({ planning: false }); return false; }
-    const t: Tour = { legs: this.glances(legs.map((p) => ({ p }))), leg: 0, at: 0, turn: 0, v: 0, x: 0, done: !others }; this.tour = t; this.set({ planning: false });
+    const t: Tour = { legs: this.glances(legs.map((p) => ({ p }))), leg: 0, at: 0, turn: 0, v: 0, x: 0, done: !others, plan }; this.tour = t; this.set({ planning: false });
     if (others) void this.onward(t, plan, end, floors).finally(() => { t.done = true; });
     return true;
   }
@@ -1290,11 +1290,15 @@ const now = performance.now(), tried = this.tried; this.tried = 0;
     if (!step || !leg) { if (t.done) { if (t.x > 0) this.xray(false, true); this.tour = null; const r = this.roam; if (r) void r.next(); else this.stopTour(); } else { this.wantYaw += dt * 0.25; this.wantPitch *= 1 - damp(2, dt); } return; } // the next floor is still being worked out
     const see = () => { if (!this.ui.xray) { this.xray(true, true); t.x = 7.5; } };
     if (step.see === "way" && t.at === 0 && t.turn <= 0) { step.see = undefined; see(); }
+    if ((t.homeIn = (t.homeIn ?? 0) - dt) <= 0) { t.homeIn = 0.3; t.home = t.plan && Math.abs(this.feet.y - t.plan.level) < 1.5 && !this.ground!.covered(this.feet) ? t.plan.home(this.feet) : null; }
+    const home = t.home ? this.aim(t.home, this.feet).yaw : null; // outside, the building stays in sight
+    if (t.turn > 0 && home !== null) { this.wantYaw += wrap(home + Math.sin((6.5 - t.turn) * 0.97) * 0.4 - this.wantYaw) * damp(1.6, dt); this.wantPitch += (0.1 - this.wantPitch) * damp(2, dt); t.turn -= dt; if (t.turn <= 0) { t.leg++; t.at = 0; t.v = 0; } return; }
     if (t.turn > 0) { const s = Math.min(1, t.turn / 0.8, (6.5 - t.turn) / 0.8 + 0.05); this.wantYaw += dt * 0.62 * Math.max(0, s); this.wantPitch *= 1 - damp(2, dt); t.turn -= dt; if (t.turn <= 0) { t.leg++; t.at = 0; t.v = 0; } return; }
     if (!step.gates) { [step.p, step.gates] = this.doorways(leg); return; }
     const wait = this.gate(step.gates, leg, t.at, dt);
     const rest = leg.slice(t.at + 1), left = this.feet.distanceTo(rest[0] ?? this.feet) + rest.slice(1).reduce((s, p, i) => s + p.distanceTo(rest[i]!), 0);
-    const target = this.ahead(leg, t.at, 1.4), a = this.aim(target, this.feet), off = Math.abs(wrap(a.yaw - this.wantYaw));
+    const target = this.ahead(leg, t.at, 1.4), a = this.aim(target, this.feet); if (home !== null) { const d = wrap(home - a.yaw), most = this.ui.third ? 1 : 0.6; t.side = Math.abs(d) > 2.4 && t.side ? t.side : Math.sign(d); a.yaw += Math.abs(d) < most ? d : most * t.side; }
+    const off = Math.abs(wrap(a.yaw - this.wantYaw));
     if (left > 0.4) this.wantYaw += wrap(a.yaw - this.wantYaw) * damp(step.stair ? 3 : 1.9, dt);
     this.wantPitch += (Math.max(-0.42, Math.min(0.3, Math.atan2(target.y - this.feet.y, 1.4) * 0.6)) - this.wantPitch) * damp(2, dt);
     t.v += (Math.min(step.stair ? 0.85 : 1.25, 0.25 + left) * (off > 1.1 ? 0.15 : 1) * (wait ? 0 : 1) - t.v) * damp(wait ? 7 : 2.5, dt); // turns before setting off, and waits for the door to open

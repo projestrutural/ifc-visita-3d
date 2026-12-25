@@ -245,6 +245,8 @@ export class Ground {
 }
 
 export interface Cell { i: number; j: number; x: number; y: number; z: number; room: number; /** indoors */ in: boolean }
+/** Outside, the walks keep this close to the building (metres). */
+const NEAR = 4.5;
 /** Walkable squares of one storey: finds the middle of the rooms and comfortable routes between them. */
 export class Plan {
   /** Squares that people of the building go round when they can: where the leaf of a door stands open. */ readonly dear = new Set<number>();
@@ -264,13 +266,29 @@ export class Plan {
     while (q.length) { const n: number[] = []; for (const k of q) for (const x of this.near(k)) if (!this.cells[x]!.room) { this.cells[x]!.room = this.cells[k]!.room + 1; n.push(x); } q = n; }
   }
   private clear(a: Cell, b: Cell, room = 1) { const n = Math.ceil(Math.hypot(a.i - b.i, a.j - b.j) * 2); for (let k = 0; k <= n; k++) { const x = this.at.get(Plan.key(Math.round(a.i + ((b.i - a.i) * k) / n), Math.round(a.j + ((b.j - a.j) * k) / n))); if (x === undefined || this.cells[x]!.room < room || this.dear.has(x)) return false; } return true; }
+  /** Metres from each square to the nearest one inside the building, across whatever is between them. */
+  private gap: Float32Array | null = null;
+  private away(): Float32Array {
+    if (this.gap?.length === this.cells.length) return this.gap; let a = Infinity, b = Infinity, A = -Infinity, B = -Infinity; for (const c of this.cells) { a = Math.min(a, c.i); A = Math.max(A, c.i); b = Math.min(b, c.j); B = Math.max(B, c.j); }
+    const w = A - a + 1, h = B - b + 1, d = new Float32Array(w * h).fill(1e6), see = (k: number, x: number, y: number, s: number) => { if (x >= 0 && y >= 0 && x < w && y < h) d[k] = Math.min(d[k]!, d[y * w + x]! + s); }; for (const c of this.cells) if (c.in) d[(c.j - b) * w + c.i - a] = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = y * w + x; see(k, x - 1, y, 1); see(k, x, y - 1, 1); see(k, x - 1, y - 1, 1.41); see(k, x + 1, y - 1, 1.41); }
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const k = y * w + x; see(k, x + 1, y, 1); see(k, x, y + 1, 1); see(k, x + 1, y + 1, 1.41); see(k, x - 1, y + 1, 1.41); }
+    return (this.gap = Float32Array.from(this.cells, (c) => d[(c.j - b) * w + c.i - a]! * this.size));
+  }
+  /** Outside, but next to the building. */
+  beside(k: number) { const m = this.away()[k]!; return !this.cells[k]!.in && m >= 1.5 && m <= NEAR; }
+  /** Where the building is, seen from a spot outside: the middle of its nearest part. Null when it is not around. */
+  home(p: THREE.Vector3, reach = 16): THREE.Vector3 | null {
+    let x = 0, z = 0, w = 0; for (const c of this.cells) { if (!c.in) continue; const d = Math.hypot(c.x - p.x, c.z - p.z); if (d > reach || d < 0.5) continue; const k = 1 / (d * d); x += c.x * k; z += c.z * k; w += k; }
+    return w ? new THREE.Vector3(x / w, p.y, z / w) : null;
+  }
   /** Costs prefer the middle of the way. Returns distances and where each square was reached from. */
   private flood(from: number) {
-    const dist = new Float64Array(this.cells.length).fill(Infinity), prev = new Int32Array(this.cells.length).fill(-1), buckets: number[][] = [[from]]; dist[from] = 0;
+    const dist = new Float64Array(this.cells.length).fill(Infinity), prev = new Int32Array(this.cells.length).fill(-1), buckets: number[][] = [[from]], away = this.away(); dist[from] = 0;
     for (let d = 0; d < buckets.length; d++) for (const k of buckets[d] ?? []) {
       if (Math.floor(dist[k]!) !== d) continue;
       for (const x of this.near(k, true)) {
-        const a = this.cells[k]!, b = this.cells[x]!, nd = dist[k]! + Math.hypot(a.i - b.i, a.j - b.j) * (1 + 14 / b.room ** 1.5) * (b.in ? 1 : 4); // strongly prefers the middle, and the inside
+        const a = this.cells[k]!, b = this.cells[x]!, nd = dist[k]! + Math.hypot(a.i - b.i, a.j - b.j) * (1 + 14 / b.room ** 1.5) * (b.in ? 1 : away[x]! > NEAR ? 20 : 4); // strongly prefers the middle, and the inside; outside, close to the building
         if (nd < dist[x]! - 1e-9) { dist[x] = nd; prev[x] = k; (buckets[Math.floor(nd)] ??= []).push(x); }
       }
     }
@@ -304,7 +322,7 @@ export class Plan {
   stroll(from: THREE.Vector3, open: (c: Cell) => boolean, near = 12): number | null {
     const start = this.nearest(from), ring = (from: number, go: (k: number) => boolean, max: number, hit?: (k: number) => boolean) => { const d = new Map([[from, 0]]); let q = [from]; for (let n = 1; q.length && n * this.size <= max; n++) { const w: number[] = []; for (const k of q) for (const x of this.near(k)) { if (d.has(x) || !go(x)) continue; d.set(x, n); if (hit?.(x)) return { d, x }; w.push(x); } q = w; } return { d, x: -1 }; };
     const way = this.cells[start]!.in ? ring(start, () => true, near, (k) => !this.cells[k]!.in && this.cells[k]!.room * this.size >= 0.5).x : start; if (way < 0) return null;
-    const fit = [...ring(way, (k) => !this.cells[k]!.in, 14).d].filter(([k, n]) => n * this.size >= 4 && this.cells[k]!.room * this.size >= 0.75).sort((a, b) => b[1] - a[1]); // the farthest one: a real walk, and not a step out of the door
+    const away = this.away(), fit = [...ring(way, (k) => !this.cells[k]!.in && away[k]! <= NEAR, 14).d].filter(([k, n]) => n * this.size >= 4 && away[k]! >= 2 && this.cells[k]!.room * this.size >= 0.75).sort((a, b) => b[1] - a[1]); // the farthest one: a real walk along the building, and not a step out of the door
     for (let i = 0; i < fit.length; i += Math.max(1, Math.floor(fit.length / 60))) if (open(this.cells[fit[i]![0]]!)) return fit[i]![0];
     return null;
   }

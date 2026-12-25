@@ -132,7 +132,7 @@ export class Crowd {
     const doorway = this.near.filter((d) => turning(d)), at = new THREE.Vector3(); plan.dear.clear();
     for (const d of doorway) for (const [k, c] of plan.cells.entries()) { if (Math.abs(c.x - d.center.x) > 2.5 || Math.abs(c.z - d.center.z) > 2.5 || Math.abs((c.x - d.center.x) * d.along.x + (c.z - d.center.z) * d.along.z) < 0.22) continue; at.set(c.x, c.y, c.z); if (d.swing ? swept(d, at, d.swing) : swept(d, at, 1) || swept(d, at, -1)) plan.dear.add(k); }
     await this.wc.around(feet, RADIUS + 14, alive); if (!alive()) return;
-    this.open = plan.cells.flatMap((c, k) => (c.in && c.room >= 2 && !this.wc.at(c) /* nobody waits or talks in a washroom */ && !doorway.some((d) => Math.abs(c.x - d.center.x) < 3 && Math.abs(c.z - d.center.z) < 3 && (swept(d, at.set(c.x, c.y, c.z), 1) || swept(d, at, -1))) ? [k] : [])); // nobody stops where a door opens
+    this.open = plan.cells.flatMap((c, k) => ((c.in || (k % 4 === 0 && plan.beside(k))) /* a few also outside, next to the building */ && c.room >= 2 && !this.wc.at(c) /* nobody waits or talks in a washroom */ && !doorway.some((d) => Math.abs(c.x - d.center.x) < 3 && Math.abs(c.z - d.center.z) < 3 && (swept(d, at.set(c.x, c.y, c.z), 1) || swept(d, at, -1))) ? [k] : [])); // nobody stops where a door opens
     // Furniture in use. One person works at each computer: the one whose chair is closest and turned to it.
     const old = new Map(this.places.map((x) => [x.seat, x])), pcs = w.computers.filter((c) => Math.abs(c.p.y - y - 0.9) < 0.7 && Math.hypot(c.p.x - feet.x, c.p.z - feet.z) < RADIUS), list: Place[] = [];
     for (const s of w.seats) {

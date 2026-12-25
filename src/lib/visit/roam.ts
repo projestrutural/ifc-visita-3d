@@ -1,4 +1,4 @@
-// The guided tour with no end. It opens with a walk from where the visitor is (with a little of the outside, when a way out is near), trying some of
+// The guided tour with no end. It opens in third person, with some people about, and a walk from where the visitor is (with a little of the outside, when a way out is near), trying some of
 // what the tour can do; only then the view from the air and the section box. From there on: walks the rooms of a floor, changes floor (stairs, lift, across the plan), goes up to the roof, flies round the
 // building and comes back, until the visitor takes over. On the way it shows what the tour can do: sun, finishes, people, third person, X-ray,
 // measures and comments. Whatever it changed goes back to how it was when it ends.
@@ -36,7 +36,7 @@ export class Roam {
 
   /** The rooms of this part were seen: on to something else. */
   async next(): Promise<void> {
-    if (this.over) return; this.v.props([]); const S = this.v.storeys, roof = S.findIndex((s) => s.roof), first = this.step === 0, plan = partOf(this.step++);
+    if (this.over) return; this.v.props([]); const S = this.v.storeys, roof = S.findIndex((s) => s.roof), first = this.step === 0; if (first) this.begin(); const plan = partOf(this.step++);
     if (this.failed > 8) return; // nowhere to go in this model: stays looking around
     if (plan === "walk") {
       const h = this.v.hereAt(); this.seen.set(h, (this.seen.get(h) ?? 0) + 1); const ok = await this.act(() => (first ? this.v.walkFrom(0, true) : this.v.walkFrom(this.walks++ % 2))); if (this.over) return;
@@ -55,6 +55,11 @@ export class Roam {
     }
     if (!this.over) return this.next();
   }
+  /** Seen from behind and with some people about, from the very first step. */
+  private begin() {
+    const u = this.v.ui; if (!u.third) { this.touched.set("third", true); this.act(() => this.v.behind(true)); } this.thirdLeft = Infinity;
+    if (u.crowd === "none") { this.touched.set("crowd", "some"); void this.v.people("some"); }
+  }
   tick(dt: number) {
     if (this.hush > 0 && (this.hush -= dt) <= 0) this.v.say("");
     if (this.sunTo !== null && (this.sunDue -= dt) <= 0) { this.sunDue = this.v.touch ? 1.2 : 0.2; const h = this.v.ui.hour, d = this.sunTo - h, k = this.v.touch ? 0.9 : 0.16; if (Math.abs(d) <= k) { this.v.hour((this.sunAt = this.sunTo)); this.sunTo = null; } else this.v.hour(h + Math.sign(d) * k); }
@@ -65,8 +70,8 @@ export class Roam {
   /** Standing in a room, looking around. */
   room() {
     this.v.props([]); if (this.thirdLeft > 0 && --this.thirdLeft === 0) this.back();
-    if (this.v.outdoors()) { for (const t of shuffle<Trick>(["sun", "crowd", "who"])) if (this.show(t)) return; return; } // finishes and measures are for the rooms
-    if (!this.deck.length && !this.dealt) { this.dealt = true; this.deck = [...shuffle<Trick>(["ceiling", "door", "who", "sun", "crowd"]), ...shuffle<Trick>(["measure", "comment", pick(["wall", "floor"])])]; } // the first rooms show the most telling ones
+    if (this.v.outdoors()) { for (const t of shuffle<Trick>(this.v.ui.crowd === "none" ? ["sun", "crowd", "who"] : ["sun", "who"])) if (this.show(t)) return; return; } // finishes and measures are for the rooms
+    if (!this.deck.length && !this.dealt) { this.dealt = true; this.deck = [...shuffle<Trick>(["ceiling", "door", "who", "sun"]), ...shuffle<Trick>(["measure", "comment", pick(["wall", "floor"])])]; } // the first rooms show the most telling ones
     if (!this.deck.length) this.deck = shuffle<Trick>(["sun", "crowd", "wall", "floor", "ceiling", "door", "who", "measure", "comment", "measure"]);
     for (let n = this.deck.length; n-- > 0;) if (this.show(this.deck.pop()!)) return;
   }
@@ -79,7 +84,7 @@ export class Roam {
       const all = { wall: WALLS, floor: FLOORS, ceiling: CEILINGS, door: DOORS }[t] as Record<string, { label: string }>, now = t === "door" ? u.leaf : u[t], k = pick(Object.keys(all).filter((x) => x !== now));
       this.touched.set(t, k); v.paint(t, k); this.note(`${{ wall: "Paredes", floor: "Piso", ceiling: "Forro", door: "Portas" }[t]}: ${all[k]!.label}`); return true;
     }
-    if (t === "who") { const p = pick(PEOPLE.filter((x) => !x.job && x.id !== u.who)); this.touched.set("who", p.id); this.thirdLeft = 3; void v.person(p.id); this.note(`Personagem: ${p.label}`); return true; }
+    if (t === "who") { const p = pick(PEOPLE.filter((x) => !x.job && x.id !== u.who)); this.touched.set("who", p.id); this.thirdLeft = Math.max(3, this.thirdLeft); void v.person(p.id); this.note(`Personagem: ${p.label}`); return true; }
     const { ahead, right } = v.facing(), up = new THREE.Vector3(0, 1, 0), top = v.probe(up), low = v.probe(up.clone().negate()), high = top && low ? top.p.y - low.p.y : 0;
     if (t === "comment") { const w = v.probe(ahead); if (!w || !low) return false; const name = v.storeys[v.hereAt()]?.name ?? "", p = w.p.clone().addScaledVector(ahead, -0.05); p.y = low.p.y + 1.9;
       v.props([{ id: newSketchId(), kind: "text", color: "#2f6bff", points: [p.toArray() as [number, number, number]], text: [name, high > 1.8 && high < 9 ? `pé-direito ${f2(high, 2)} m` : ""].filter(Boolean).join(" · "), basis: { right: right.toArray() as [number, number, number], up: [0, 1, 0] }, created: new Date().toISOString() }]); this.note("Comentário no modelo"); return true; }
@@ -97,11 +102,11 @@ export class Roam {
   }
   private sun(where = ""): boolean { const { rise, set } = this.v.ui.day, h = this.v.ui.hour, to = pick([rise + 1, 10.5, 13, set - 1, set + 0.2].filter((x) => Math.abs(x - h) > 1.5 && x > 4 && x < 21)); if (!to) return false; this.touched.set("hour", null); this.sunTo = Math.round(to * 10) / 10; this.note(`${where}Sol das ${clock(this.sunTo)}`); return true; }
   /** Back into the visitor's own eyes. */
-  private back() { this.thirdLeft = 0; if (this.touched.has("who") && this.v.ui.third && !this.was.third) this.act(() => this.v.behind(false)); }
+  private back() { this.thirdLeft = 0; if ((this.touched.has("who") || this.touched.has("third")) && this.v.ui.third && !this.was.third) this.act(() => this.v.behind(false)); this.touched.delete("third"); }
   end() {
     if (this.over) return; this.over = true; const v = this.v, w = this.was, t = this.touched; v.props([]); v.say("");
     const u = v.ui, mine = (k: string, now: unknown) => t.has(k) && t.get(k) === now;
     if (t.has("hour") && (this.sunTo !== null || u.hour === this.sunAt)) v.hour(w.hour); for (const s of ["wall", "floor", "ceiling"] as const) if (mine(s, u[s]) && !u.skin[s]) v.paint(s, w[s]); if (mine("door", u.leaf) && !u.skin.door) v.paint("door", w.leaf);
-    if (mine("crowd", u.crowd)) void v.people(w.crowd); if (mine("city", u.city.mode)) v.around(w.city.mode, false); if (mine("who", u.who)) void v.person(w.who).then(() => v.behind(w.third));
+    if (mine("crowd", u.crowd)) void v.people(w.crowd); if (mine("city", u.city.mode)) v.around(w.city.mode, false); if (mine("who", u.who)) void v.person(w.who).then(() => v.behind(w.third)); else if (mine("third", u.third)) v.behind(w.third);
   }
 }
