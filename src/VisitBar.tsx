@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Visit, VisitUi } from "./lib/visit/visit";
 import SunPanel from "./SunPanel";
 import CityPanel from "./CityPanel";
@@ -7,7 +7,7 @@ import Minimap from "./Minimap";
 import NotesPanel from "./NotesPanel";
 import type { NotesApi } from "./useNotes";
 import MeetPanel, { MeetName, type Line, type MeetApi } from "./MeetPanel";
-import PhotoPanel, { Retro, type PhotoApi } from "./PhotoPanel";
+import PhotoPanel, { LeaveAsk, Retro, type PhotoApi } from "./PhotoPanel";
 import { EXTRA } from "./lib/visit/moments";
 import { caught } from "./lib/visit/about-photos";
 import UnrealPanel, { type UnrealApi } from "./UnrealPanel";
@@ -42,6 +42,9 @@ function ChatBalloon({ lines, high, onOpen }: { lines: Line[]; /** above the tou
   return <button ref={box} className={`v-balloon ${high ? "high" : ""}`} title="Abrir o bate-papo" onClick={onOpen}>{lines.map((l) => <span key={l.id}>{l.uid ? <><b>{l.name}</b> {l.text}</> : l.text}</span>)}</button>;
 }
 export default function VisitBar({ visit, ui, title, onExit, direct, adding, notes, meet, unreal, photos }: { visit: Visit | null; ui: VisitUi | null; title: string; onExit: () => void; /** opened by a link: the way out is into IFC Merger */ direct?: boolean; adding?: Adding; notes?: NotesApi; /** the people of the same link */ meet?: MeetApi; /** drawn by Unreal Engine, when the merger offers it */ unreal?: UnrealApi; /** realistic pictures of the visit, sent by e-mail */ photos?: PhotoApi }) {
+  /** Pictures that were not sent would be lost: asks first. */
+  const [asking, setAsking] = useState(false), out = useRef(onExit); out.current = onExit; const hot = useRef(photos); hot.current = photos;
+  const leave = useCallback(() => { const p = hot.current; if (p && ((p.user && p.left) || p.state === "packing" || p.state === "sending")) { visit?.lookOff(); setAsking(true); } else out.current(); }, [visit]);
   const [open, setOpen] = useState<"paint" | "sun" | "level" | "who" | "models" | "crowd" | "city" | "draw" | "measure" | "chat" | "unreal" | "photos" | null>(null);
   const [note, setNote] = useState<string | null>(null), noting = open === "draw" || open === "measure";
   useEffect(() => { visit?.notes.show(notes?.world ?? [], note); }, [visit, notes?.world, note, ui?.phase === "ready"]);
@@ -52,6 +55,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
   const talk = meet?.lines ?? [], last = talk[talk.length - 1], [read, setRead] = useState(0), unread = open === "chat" ? 0 : talk.filter((l) => l.id > read && !l.mine && l.uid).length, [fresh, setFresh] = useState(false);
   useEffect(() => { if (!last) return; if (open === "chat") { setRead(last.id); setFresh(false); return; } if (last.mine || last.id <= read) return; setFresh(true); const h = setTimeout(() => setFresh(false), 7000); return () => clearTimeout(h); }, [last?.id, open === "chat"]); // eslint-disable-line react-hooks/exhaustive-deps
   const [lost, setLost] = useState(false);
+  const [picking, setPicking] = useState(0); useEffect(() => { const a = photos?.wants; if (!a) return; photos.heard(); if (a === "leave") leave(); else { visit?.lookOff(); setEnded(false); setOpen("photos"); } }, [photos?.wants]); // eslint-disable-line react-hooks/exhaustive-deps
   // The camera: pictures chosen by the visitor, besides the automatic ones.
   /** Without an account, the account comes first (the merger opens it); then the panel explains and asks. */
   const pics2 = () => { if (!photos) return; visit?.lookOff(); setEnded(false); setOpen("photos"); if (!photos.user && photos.state !== "asking") photos.enter(); };
@@ -73,10 +77,10 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
   useEffect(() => { if (!begun) return; const a = setTimeout(() => setKeys("fading"), 30000), b = setTimeout(() => setKeys("gone"), 31600); return () => { clearTimeout(a); clearTimeout(b); }; }, [begun]);
   useEffect(() => { if (ui?.mode !== "walk") return; setHint(true); const h = setTimeout(() => setHint(false), ui.look === "off" ? 9000 : 6000); return () => clearTimeout(h); }, [ui?.mode, ui?.look]);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (meet && e.code === "KeyT" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName) && ui?.phase === "ready" && ui.mode !== "enter") { e.preventDefault(); e.stopImmediatePropagation(); visit?.lookOff(); setOpen("chat"); return; } if (e.key === "Escape" && !document.fullscreenElement) { e.stopImmediatePropagation(); if (ui && ui.look !== "off") visit?.lookOff(); else if (ui?.mode === "fly") void visit?.overfly(); else if (visit && performance.now() - visit.lookEnd < 500) return; else if (open && note) setNote(null); else if (open) setOpen(null); else onExit(); } };
+    const k = (e: KeyboardEvent) => { if (meet && e.code === "KeyT" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName) && ui?.phase === "ready" && ui.mode !== "enter") { e.preventDefault(); e.stopImmediatePropagation(); visit?.lookOff(); setOpen("chat"); return; } if (e.key === "Escape" && !document.fullscreenElement) { e.stopImmediatePropagation(); if (ui && ui.look !== "off") visit?.lookOff(); else if (ui?.mode === "fly") void visit?.overfly(); else if (visit && performance.now() - visit.lookEnd < 500) return; else if (open && note) setNote(null); else if (open) setOpen(null); else leave(); } };
     window.addEventListener("keydown", k, { capture: true });
     return () => window.removeEventListener("keydown", k, { capture: true });
-  }, [open, note, onExit, visit, ui, meet]);
+  }, [open, note, leave, visit, ui, meet]);
   const full = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.().catch(() => {}); };
   // During the flight the controls leave the picture after a few seconds without a touch or a move of the mouse.
   const flying = ui?.mode === "fly", [still, setStill] = useState(false), asleep = useRef(false), woke = useRef(-1e9); // the tap that brings the controls back does nothing else
@@ -144,7 +148,8 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
       )}
       {ready && photos && ui.mode !== "enter" && !open && <button className={`v-camera ${touch && !follow ? "high" : ""}`} disabled={taken >= EXTRA} title={taken >= EXTRA ? `As ${EXTRA} fotos já foram tiradas. Exclua uma para fazer outra.` : "Fotografar esta vista (tecla F)"} aria-label="Fotografar esta vista" onClick={click}><Retro />{taken > 0 && <em>{taken}</em>}</button>}
       {flash > 0 && <i key={flash} className="v-flash" aria-hidden="true" />}
-      {ready && photos && open === "photos" && <PhotoPanel api={photos} visit={visit!} />}
+      {photos && asking && <LeaveAsk api={photos} stay={() => setAsking(false)} leave={() => { setAsking(false); out.current(); }} choose={() => { setAsking(false); setEnded(false); setOpen("photos"); setPicking((n) => n + 1); }} />}
+      {ready && photos && open === "photos" && <PhotoPanel pick={picking} api={photos} visit={visit!} />}
       {ready && !follow && photos && ended && open !== "photos" && <button className="v-said" onClick={() => { setEnded(false); visit?.lookOff(); setOpen("photos"); }}>📷 {photos.list.length} momentos do passeio guardados. Receber imagens fotorrealistas por e-mail?</button>}
       {ready && !follow && unreal && open === "unreal" && <UnrealPanel api={unreal} />}
       {ready && !follow && open === "sun" && (
@@ -183,7 +188,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
         {ready && photos && <button ref={pics} aria-expanded={open === "photos"} className="v-pics" title="Capturas: receba imagens fotorrealistas por e-mail" onClick={() => { setEnded(false); if (!photos.user && open !== "photos") pics2(); else tog("photos"); }}><Ic n="photos" /><span>Capturas</span>{photos.list.length > 0 && <em className="here">{photos.list.length}</em>}</button>}
         {ready && meet && <button className={`v-meet ${open === "chat" ? "on" : ""}`} aria-expanded={open === "chat"} aria-label={`Bate-papo${unread ? `, ${unread} não lidas` : ""}`} title={touch ? undefined : "Tecla T abre o bate-papo"} onClick={() => tog("chat")}><Ic n="chat" /><span>Bate-papo</span>{unread > 0 ? <em>{unread}</em> : meet.people.length > 0 && <em className="here">{meet.people.length + 1}</em>}</button>}
         {ready && !!document.documentElement.requestFullscreen && <button className="v-full" onClick={full}><Ic n="full" /><span>Tela cheia</span></button>}
-        <button className="v-exit" title={direct ? "Abrir no IFC Merger" : undefined} aria-label={direct ? "Abrir no IFC Merger" : undefined} onClick={onExit}><Ic n={direct ? "merger" : "exit"} /><span>{direct ? "IFC Merger" : follow ? "Sair do tour" : "Sair"}</span></button>
+        <button className="v-exit" title={direct ? "Abrir no IFC Merger" : undefined} aria-label={direct ? "Abrir no IFC Merger" : undefined} onClick={leave}><Ic n={direct ? "merger" : "exit"} /><span>{direct ? "IFC Merger" : follow ? "Sair do tour" : "Sair"}</span></button>
       </div>
     </div>
   );
