@@ -43,7 +43,7 @@ function wide(from: HTMLCanvasElement): Promise<Blob | null> {
   c.getContext("2d")!.drawImage(from, 0, 0, c.width, c.height); return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
 }
 export class Moments {
-  list: Moment[] = []; /** somebody signed in and agreed (usePhotos.ts); before that nothing is captured */ on = false; /** and wants views kept by themselves, besides the ones of the camera */ auto = true; /** the person is choosing: the list stays still */ hold = false; private n = 0; private next = 0; onChange: (() => void) | null = null;
+  list: Moment[] = []; /** somebody signed in and agreed (usePhotos.ts); before that nothing is captured */ on = false; /** and wants views kept by themselves, besides the ones of the camera */ auto = true; /** the person is choosing: the list stays still */ hold = false; private n = 0; private next = 0; onChange: (() => void) | null = null; private gone: { p: THREE.Vector3; yaw: number; xray: boolean; look: string }[] = [];
   private snap(s: Scene, score: number, mine: boolean): Moment {
     const { width, height } = s.canvas, k = 480 / Math.max(width, height), c = document.createElement("canvas"); c.width = Math.round(width * k); c.height = Math.round(height * k); c.getContext("2d")!.drawImage(s.canvas, 0, 0, c.width, c.height);
     return { id: ++this.n, mine, chosen: room(this.list, mine), score, p: s.eye.clone(), yaw: s.yaw, pitch: s.pitch, fov: s.fov, aspect: width / height, ...(s.me ? { me: true as const } : {}), ...(s.xray ? { xray: s.xray } : {}), sun: s.sun.clone(), people: s.posed(), screens: s.screens(), look: s.look, doors: s.doors, ...(s.notes.length ? { notes: s.notes, high: s.high } : {}), thumb: c.toDataURL("image/jpeg", 0.72), shot: wide(s.canvas) };
@@ -52,13 +52,15 @@ export class Moments {
   view(s: Scene, cut?: Moment["cut"]) {
     if (!this.on || !this.auto || this.hold || this.list.filter((m) => !m.mine).length >= KEPT) return; const turn = (m: Moment) => Math.abs(Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw)));
     if (this.list.some((m) => m.p.distanceTo(s.eye) < 14 && turn(m) < 0.45 && Math.abs((m.cut?.max[1] ?? 1e5) - (cut?.max[1] ?? 1e5)) < 1)) return;
+    if (!cut && this.went(s, 14, 0.45)) return;
     const m = this.snap(s, 50, true); m.mine = false; m.chosen = room(this.list, false); if (cut) m.cut = cut; this.list = [...this.list, m]; this.onChange?.();
   }
   /** Called right after a frame was drawn (the thumbnail comes from it). */
   watch(now: number, s: Scene) {
     if (!this.on || !this.auto || this.hold || now < this.next) return; this.next = now + 450; if (Math.abs(s.pitch) > 0.3) return;
     const score = rate(s.ground, s.eye, s.yaw, s.people, s.seats); if (score < 6) return;
-    const turn = (m: Moment) => Math.abs(Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw)));
+    const turn = (m: { yaw: number }) => Math.abs(Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw)));
+    if (this.went(s, APART / 2, 0.8)) return;
     let was = false; const like = this.list.filter((m) => !m.xray === !s.xray && m.p.distanceTo(s.eye) < APART && (turn(m) < 1.4 || m.p.distanceTo(s.eye) < 2.5));
     if (like.length) { if (like.some((m) => m.mine || m.score * 1.06 >= score)) return; was = like.some((m) => m.chosen); this.list = this.list.filter((m) => !like.includes(m)); }
     else if (this.list.filter((m) => !m.mine).length >= KEPT) { const low = this.list.filter((m) => !m.mine && !m.chosen).sort((a, b) => a.score - b.score)[0]; if (!low || low.score * 1.1 >= score) return; this.list = this.list.filter((m) => m !== low); }
@@ -69,7 +71,11 @@ export class Moments {
     if (!this.on || this.list.filter((m) => m.mine).length >= EXTRA) return false;
     const m = this.snap(s, 1e9, true); if (cut) m.cut = cut; this.list = [...this.list, m]; this.onChange?.(); return true;
   }
-  clear() { if (this.list.length) { this.list = []; this.onChange?.(); } }
+  /** This view, with these finishes, was already sent. */
+  private went(s: Scene, far: number, angle: number) { const l = this.gone.filter((m) => m.xray === !!s.xray && m.p.distanceTo(s.eye) < far && Math.abs(Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw))) < angle); return l.length > 0 && l.some((m) => m.look === JSON.stringify(s.look)); }
+  /** These went: the list starts again, with only what was kept after the last of them (`until`), and the same views are not kept again by themselves. */
+  sent(l: readonly Moment[], until: number) { this.gone.push(...l.map((m) => ({ p: m.p, yaw: m.yaw, xray: !!m.xray, look: JSON.stringify(m.look) }))); this.list = this.list.filter((m) => m.id > until); this.onChange?.(); }
+  clear() { this.gone = []; if (this.list.length) { this.list = []; this.onChange?.(); } }
   choose(id: number, on: boolean) { const m = this.list.find((x) => x.id === id); if (!m || m.chosen === on || (on && !room(this.list, m.mine))) return; this.list = this.list.map((x) => (x === m ? { ...x, chosen: on } : x)); this.onChange?.(); }
   drop(id: number) { this.list = this.list.filter((m) => m.id !== id); this.onChange?.(); }
 }
