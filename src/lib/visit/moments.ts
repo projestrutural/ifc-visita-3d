@@ -1,15 +1,16 @@
 // While somebody visits, the views worth a photograph are kept by themselves: where the camera is, the sun and how the people stand.
 // Nothing heavy is kept; the pictures are calculated later, elsewhere (packPhotos).
 import * as THREE from "three";
+import { room } from "./about-photos";
 import type { Ground } from "./ground";
 
 /** One person as posed: one 3 × 4 matrix per bone, already in the scene. */
 export interface Posed { who: string; dye: number; bones: Float32Array }
-export interface Moment { id: number; /** chosen by hand: never replaced */ mine: boolean; score: number; p: THREE.Vector3; yaw: number; pitch: number; fov: number; sun: THREE.Vector3; people: Posed[]; /** section box, in the axes of the scene */ cut?: { min: [number, number, number]; max: [number, number, number] }; /** small picture for the list */ thumb: string; /** the same view as it was on the screen, larger: goes with the request, to compare */ shot?: Promise<Blob | null> }
+export interface Moment { id: number; /** chosen by hand: never replaced */ mine: boolean; /** goes in the request */ chosen: boolean; score: number; p: THREE.Vector3; yaw: number; pitch: number; fov: number; sun: THREE.Vector3; people: Posed[]; /** section box, in the axes of the scene */ cut?: { min: [number, number, number]; max: [number, number, number] }; /** small picture for the list */ thumb: string; /** the same view as it was on the screen, larger: goes with the request, to compare */ shot?: Promise<Blob | null> }
 export interface Scene { ground: Ground; eye: THREE.Vector3; yaw: number; pitch: number; sun: THREE.Vector3; people: readonly { p: THREE.Vector3; seated: boolean }[]; /** chairs */ seats: readonly { p: THREE.Vector3 }[]; posed: () => Posed[]; canvas: HTMLCanvasElement }
 
-/** Kept by themselves. */
-export const MOST = 12;
+/** Kept by themselves; the visitor chooses which ones go (at most SEND.auto). */
+const KEPT = 60;
 /** Besides those, taken by hand with the camera. */
 export const EXTRA = 12;
 /** Apart by this much (m), or turned this much with another room in front, two views are different pictures. */
@@ -38,26 +39,28 @@ function wide(from: HTMLCanvasElement): Promise<Blob | null> {
   c.getContext("2d")!.drawImage(from, (from.width - W) / 2, (from.height - H) / 2, W, H, 0, 0, c.width, c.height); return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
 }
 export class Moments {
-  list: Moment[] = []; /** the person is choosing: the list stays still */ hold = false; private n = 0; private next = 0; onChange: (() => void) | null = null;
+  list: Moment[] = []; /** somebody signed in and agreed (usePhotos.ts); before that nothing is captured */ on = false; /** the person is choosing: the list stays still */ hold = false; private n = 0; private next = 0; onChange: (() => void) | null = null;
   private snap(s: Scene, score: number, mine: boolean, fov = FOV): Moment {
-    const k = 200 / s.canvas.width, c = document.createElement("canvas"); c.width = 200; c.height = Math.min(150, Math.max(90, Math.round(s.canvas.height * k)));
-    const src = (c.height / 200) * s.canvas.width; c.getContext("2d")!.drawImage(s.canvas, 0, Math.max(0, (s.canvas.height - src) / 2), s.canvas.width, Math.min(src, s.canvas.height), 0, 0, 200, c.height);
-    return { id: ++this.n, mine, score, p: s.eye.clone(), yaw: s.yaw, pitch: mine ? s.pitch : 0, fov, sun: s.sun.clone(), people: s.posed(), thumb: c.toDataURL("image/jpeg", 0.72), shot: wide(s.canvas) };
+    const k = 480 / s.canvas.width, c = document.createElement("canvas"); c.width = 480; c.height = Math.min(360, Math.max(216, Math.round(s.canvas.height * k)));
+    const src = (c.height / 480) * s.canvas.width; c.getContext("2d")!.drawImage(s.canvas, 0, Math.max(0, (s.canvas.height - src) / 2), s.canvas.width, Math.min(src, s.canvas.height), 0, 0, 480, c.height);
+    return { id: ++this.n, mine, chosen: room(this.list, mine), score, p: s.eye.clone(), yaw: s.yaw, pitch: mine ? s.pitch : 0, fov, sun: s.sun.clone(), people: s.posed(), thumb: c.toDataURL("image/jpeg", 0.72), shot: wide(s.canvas) };
   }
   /** Called right after a frame was drawn (the thumbnail comes from it). */
   watch(now: number, s: Scene) {
-    if (this.hold || now < this.next) return; this.next = now + 450; if (Math.abs(s.pitch) > 0.3) return;
+    if (!this.on || this.hold || now < this.next) return; this.next = now + 450; if (Math.abs(s.pitch) > 0.3) return;
     const score = rate(s.ground, s.eye, s.yaw, s.people, s.seats); if (score < 6) return;
     const turn = (m: Moment) => Math.abs(Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw)));
-    const like = this.list.filter((m) => m.p.distanceTo(s.eye) < APART && (turn(m) < 1.4 || m.p.distanceTo(s.eye) < 2.5));
-    if (like.length) { if (like.some((m) => m.mine || m.score * 1.06 >= score)) return; this.list = this.list.filter((m) => !like.includes(m)); }
-    else if (this.list.filter((m) => !m.mine).length >= MOST) { const low = this.list.filter((m) => !m.mine).sort((a, b) => a.score - b.score)[0]; if (!low || low.score * 1.1 >= score) return; this.list = this.list.filter((m) => m !== low); }
-    this.list = [...this.list, this.snap(s, score, false)].sort((a, b) => a.id - b.id); this.onChange?.();
+    let was = false; const like = this.list.filter((m) => m.p.distanceTo(s.eye) < APART && (turn(m) < 1.4 || m.p.distanceTo(s.eye) < 2.5));
+    if (like.length) { if (like.some((m) => m.mine || m.score * 1.06 >= score)) return; was = like.some((m) => m.chosen); this.list = this.list.filter((m) => !like.includes(m)); }
+    else if (this.list.filter((m) => !m.mine).length >= KEPT) { const low = this.list.filter((m) => !m.mine && !m.chosen).sort((a, b) => a.score - b.score)[0]; if (!low || low.score * 1.1 >= score) return; this.list = this.list.filter((m) => m !== low); }
+    const m = this.snap(s, score, false); m.chosen ||= was && room(this.list, false); this.list = [...this.list, m].sort((a, b) => a.id - b.id); this.onChange?.();
   }
   /** The view of now, as it is: taken by hand, it does not use the places of the automatic ones. */
   add(s: Scene, fov: number): boolean {
-    if (this.list.filter((m) => m.mine).length >= EXTRA) return false;
+    if (!this.on || this.list.filter((m) => m.mine).length >= EXTRA) return false;
     this.list = [...this.list, this.snap(s, 1e9, true, fov)]; this.onChange?.(); return true;
   }
+  clear() { if (this.list.length) { this.list = []; this.onChange?.(); } }
+  choose(id: number, on: boolean) { const m = this.list.find((x) => x.id === id); if (!m || m.chosen === on || (on && !room(this.list, m.mine))) return; this.list = this.list.map((x) => (x === m ? { ...x, chosen: on } : x)); this.onChange?.(); }
   drop(id: number) { this.list = this.list.filter((m) => m.id !== id); this.onChange?.(); }
 }

@@ -140,7 +140,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
           <span className="v-cap" role="status">{lost ? "Não foi possível carregar as pessoas. Verifique a internet e tente de novo." : ui.gathering ? "As pessoas estão chegando…" : "Elas andam, conversam, sentam e trabalham nas mesas com computador."}</span>
         </div>
       )}
-      {ready && photos?.user && ui.mode !== "enter" && !open && <button className={`v-camera ${touch && !follow ? "high" : ""}`} disabled={taken >= EXTRA} title={taken >= EXTRA ? `As ${EXTRA} fotos já foram tiradas. Tire uma da lista para fazer outra.` : "Fotografar esta vista (tecla F)"} aria-label="Fotografar esta vista" onClick={click}><Retro />{taken > 0 && <em>{taken}</em>}</button>}
+      {ready && photos?.user && ui.mode !== "enter" && !open && <button className={`v-camera ${touch && !follow ? "high" : ""}`} disabled={taken >= EXTRA} title={taken >= EXTRA ? `As ${EXTRA} fotos já foram tiradas. Exclua uma para fazer outra.` : "Fotografar esta vista (tecla F)"} aria-label="Fotografar esta vista" onClick={click}><Retro />{taken > 0 && <em>{taken}</em>}</button>}
       {flash > 0 && <i key={flash} className="v-flash" aria-hidden="true" />}
       {ready && photos && open === "photos" && <PhotoPanel api={photos} visit={visit!} />}
       {ready && !follow && photos && ended && open !== "photos" && <button className="v-said" onClick={() => { setEnded(false); visit?.lookOff(); setOpen("photos"); }}>📷 {photos.list.length} momentos do passeio guardados. Receber imagens fotorrealistas por e-mail?</button>}
