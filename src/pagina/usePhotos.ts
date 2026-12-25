@@ -2,14 +2,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { PhotoApi } from "@app/PhotoPanel";
 import { packPhotos } from "@app/lib/visit/fotos";
-import { agreed, extras, setAgreed } from "@app/lib/visit/about-photos";
+import { agreed, auto, extras, setAgreed, setAuto } from "@app/lib/visit/about-photos";
 import type { Moment } from "@app/lib/visit/moments";
 import type { ToVisit } from "@app/lib/visit/tour-link";
 import type { Visit } from "@app/lib/visit/visit";
 import { INSIDE, tell } from "./frame";
 
 export function usePhotos(visit: Visit | null, title: () => string): PhotoApi | undefined {
-  const [on, setOn] = useState(false), [list, setList] = useState<Moment[]>([]), [s, setS] = useState<Pick<PhotoApi, "state" | "email" | "pct" | "error" | "width" | "service">>({ state: "idle" }), /** signing in, and not sending */ first = useRef(false), [user, setUser] = useState<string>(), [ok, setOk] = useState(false), now = useRef(visit); now.current = visit; const t = useRef(title); t.current = title;
+  const [on, setOn] = useState(false), [list, setList] = useState<Moment[]>([]), [s, setS] = useState<Pick<PhotoApi, "state" | "email" | "pct" | "error" | "width" | "service">>({ state: "idle" }), /** signing in, and not sending */ first = useRef(false), [user, setUser] = useState<string>(), [ok, setOk] = useState(false), [self, setSelf] = useState(true), now = useRef(visit); now.current = visit; const t = useRef(title); t.current = title;
   useEffect(() => { setList([]); setS({ state: "idle" }); if (!visit) return; visit.moments.onChange = () => setList(visit.moments.list); return () => { visit.moments.onChange = null; }; }, [visit]);
   useEffect(() => {
     if (!INSIDE) return;
@@ -23,10 +23,10 @@ export function usePhotos(visit: Visit | null, title: () => string): PhotoApi | 
     window.addEventListener("message", hear); tell({ t: "imagens", passo: "ver" }); return () => window.removeEventListener("message", hear);
   }, []);
   // Nobody signed in, or did not agree: nothing is captured, and what was goes away.
-  useEffect(() => { if (!visit) return; visit.moments.on = on && !!user && ok; if (!visit.moments.on) visit.moments.clear(); }, [visit, on, user, ok]);
+  useEffect(() => { if (!visit) return; visit.moments.on = on && !!user && ok; const s = auto(user); setSelf(s); visit.moments.auto = s; if (!visit.moments.on) visit.moments.clear(); }, [visit, on, user, ok]);
   if (!INSIDE || !on || !visit) return undefined;
   return {
-    user, agreed: ok, agree: (yes) => { if (user) { setAgreed(user, yes); setOk(yes); } }, shoot: () => { if (user && ok) { visit.keepView(); return true; } visit.lookOff(); return false; },
+    user, auto: self, setAuto: (yes) => { if (user) setAuto(user, yes); setSelf(yes); visit.moments.auto = yes; }, agreed: ok, agree: (yes) => { if (user) { setAgreed(user, yes); setOk(yes); } }, shoot: () => { if (user && ok) { visit.keepView(); return true; } visit.lookOff(); return false; },
     enter: () => { first.current = true; setS({ state: "asking" }); tell({ t: "imagens", passo: "pedir" }); },
     list, ...s, back: () => setS({ state: "idle" }), ask: () => { setS({ state: "asking" }); tell({ t: "imagens", passo: "pedir" }); },
     send: () => {

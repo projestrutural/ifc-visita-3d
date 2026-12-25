@@ -39,7 +39,7 @@ function wide(from: HTMLCanvasElement): Promise<Blob | null> {
   c.getContext("2d")!.drawImage(from, (from.width - W) / 2, (from.height - H) / 2, W, H, 0, 0, c.width, c.height); return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
 }
 export class Moments {
-  list: Moment[] = []; /** somebody signed in and agreed (usePhotos.ts); before that nothing is captured */ on = false; /** the person is choosing: the list stays still */ hold = false; private n = 0; private next = 0; onChange: (() => void) | null = null;
+  list: Moment[] = []; /** somebody signed in and agreed (usePhotos.ts); before that nothing is captured */ on = false; /** and wants views kept by themselves, besides the ones of the camera */ auto = true; /** the person is choosing: the list stays still */ hold = false; private n = 0; private next = 0; onChange: (() => void) | null = null;
   private snap(s: Scene, score: number, mine: boolean, fov = FOV): Moment {
     const k = 480 / s.canvas.width, c = document.createElement("canvas"); c.width = 480; c.height = Math.min(360, Math.max(216, Math.round(s.canvas.height * k)));
     const src = (c.height / 480) * s.canvas.width; c.getContext("2d")!.drawImage(s.canvas, 0, Math.max(0, (s.canvas.height - src) / 2), s.canvas.width, Math.min(src, s.canvas.height), 0, 0, 480, c.height);
@@ -47,7 +47,7 @@ export class Moments {
   }
   /** Called right after a frame was drawn (the thumbnail comes from it). */
   watch(now: number, s: Scene) {
-    if (!this.on || this.hold || now < this.next) return; this.next = now + 450; if (Math.abs(s.pitch) > 0.3) return;
+    if (!this.on || !this.auto || this.hold || now < this.next) return; this.next = now + 450; if (Math.abs(s.pitch) > 0.3) return;
     const score = rate(s.ground, s.eye, s.yaw, s.people, s.seats); if (score < 6) return;
     const turn = (m: Moment) => Math.abs(Math.atan2(Math.sin(m.yaw - s.yaw), Math.cos(m.yaw - s.yaw)));
     let was = false; const like = this.list.filter((m) => m.p.distanceTo(s.eye) < APART && (turn(m) < 1.4 || m.p.distanceTo(s.eye) < 2.5));

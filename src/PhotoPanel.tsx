@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { About, Agree, AskExtras, Chooser, Count, Policy, SEND, Where } from "./lib/visit/about-photos";
+import { About, Agree, AskExtras, AutoKey, Chooser, Count, Policy, SEND, Where } from "./lib/visit/about-photos";
 import type { Visit } from "./lib/visit/visit";
 import { EXTRA, type Moment } from "./lib/visit/moments";
 
 /** Realistic pictures of the visit, calculated later by another computer and sent by e-mail. */
-export interface PhotoApi { list: Moment[]; state: "idle" | "asking" | "confirm" | "packing" | "sending" | "sent" | "denied" | "failed"; email?: string; /** of each picture, in pixels */ width?: number; /** where they are made */ service?: string; pct?: number; error?: string; /** signed in as */ user?: string; /** and agreed: the captures are on */ agreed: boolean; agree: (on: boolean) => void; /** the camera: keeps the view of now. False: the captures are off, the panel explains and asks */ shoot: () => boolean; enter: () => void; ask: () => void; send: () => void; back: () => void }
+export interface PhotoApi { list: Moment[]; state: "idle" | "asking" | "confirm" | "packing" | "sending" | "sent" | "denied" | "failed"; email?: string; /** of each picture, in pixels */ width?: number; /** where they are made */ service?: string; pct?: number; error?: string; /** signed in as */ user?: string; /** and agreed: the captures are on */ agreed: boolean; agree: (on: boolean) => void; /** views kept by themselves, besides the camera */ auto: boolean; setAuto: (on: boolean) => void; /** the camera: keeps the view of now. False: the captures are off, the panel explains and asks */ shoot: () => boolean; enter: () => void; ask: () => void; send: () => void; back: () => void }
 
 /** An old camera. */
 export const Retro = () => <svg viewBox="0 0 48 40" aria-hidden="true"><path d="M9 6h7v4H9z" fill="#c9ccd1" /><path d="M17 3h14l2 7H15z" fill="#c9ccd1" /><rect x="20" y="5" width="8" height="4" rx="1" fill="#2b3038" /><rect x="2" y="9" width="44" height="28" rx="4" fill="#d9dce0" /><path d="M2 16h44v14H2z" fill="#3a2a22" /><circle cx="24" cy="23" r="11" fill="#c9ccd1" /><circle cx="24" cy="23" r="8.5" fill="#14181f" /><circle cx="24" cy="23" r="5" fill="#35506e" /><circle cx="22" cy="21" r="1.6" fill="#e8f1fa" /><rect x="35" y="11" width="7" height="3.4" rx="1" fill="#f7e6a8" /><circle cx="9" cy="12.7" r="1.7" fill="#d1433a" /></svg>;
@@ -23,7 +23,8 @@ export default function PhotoPanel({ api, visit }: { api: PhotoApi; visit: Visit
   return (
     <div className="v-pop v-crowd v-photos" role="group" aria-label="Imagens fotorrealistas">{top}
       {state === "sent" ? <span className="v-cap" role="status">✅ Pedido recebido. As imagens chegam em <b>{api.email}</b> quando ficarem prontas. Pode fechar o tour.</span> : <>
-        <span className="v-cap">{every.length ? "Tire do envio as que não quiser, ou abra em tela grande para comparar e escolher." : `O tour guarda momentos sozinho enquanto você anda, e você escolhe até ${SEND.auto} para enviar. Com a câmera, você tira mais ${EXTRA}.`}</span>
+        <span className="v-cap">{every.length ? "Tire do envio as que não quiser, ou abra em tela grande para comparar e escolher." : !api.auto ? `Use a câmera (tecla F) para fotografar o que quiser enviar, até ${EXTRA} fotos.` : `O tour guarda momentos sozinho enquanto você anda, e você escolhe até ${SEND.auto} para enviar. Com a câmera, você tira mais ${EXTRA}.`}</span>
+        {state !== "confirm" && !busy && <AutoKey on={api.auto} set={api.setAuto} />}
         {every.length > 0 && state !== "confirm" && <div className="pic-list">{[false, true].map((mine) => <div key={String(mine)}><Count list={every} mine={mine} />{list.some((m) => m.mine === mine) && <ul>{list.filter((m) => m.mine === mine).map((m, i) => <li key={m.id}><img src={m.thumb} alt={`${m.mine ? "Foto" : "Momento"} ${i + 1}`} />{m.mine && <i title="Foto tirada por você"><Retro /></i>}<button disabled={busy} aria-label={`Não enviar a imagem ${i + 1}`} title="Não enviar" onClick={() => visit.moments.choose(m.id, false)}>✕</button></li>)}</ul>}</div>)}</div>}
         {every.length > 0 && !busy && <button className="v-more" onClick={() => setPicking(true)}>Ver em tela grande e escolher</button>}
         {picking && <Chooser list={every.map((m) => ({ ...m, big: m.shot }))} choose={(id, on) => visit.moments.choose(id, on)} drop={(id) => visit.moments.drop(id)} close={() => setPicking(false)} />}
