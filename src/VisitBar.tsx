@@ -53,7 +53,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
   useEffect(() => { if (!last) return; if (open === "chat") { setRead(last.id); setFresh(false); return; } if (last.mine || last.id <= read) return; setFresh(true); const h = setTimeout(() => setFresh(false), 7000); return () => clearTimeout(h); }, [last?.id, open === "chat"]); // eslint-disable-line react-hooks/exhaustive-deps
   const [lost, setLost] = useState(false);
   // The camera: pictures chosen by the visitor, besides the automatic ones.
-  const [flash, setFlash] = useState(0), taken = photos?.list.filter((m) => m.mine).length ?? 0, click = () => { if (taken >= EXTRA || !photos) return; if (photos.shoot()) setFlash((n) => n + 1); else { setEnded(false); setOpen("photos"); } }, press = useRef(click); press.current = click;
+  const [flash, setFlash] = useState(0), taken = photos?.list.filter((m) => m.mine).length ?? 0, click = () => { if (taken >= EXTRA || !photos?.user) return; if (photos.shoot()) setFlash((n) => n + 1); else { setEnded(false); setOpen("photos"); } }, press = useRef(click); press.current = click;
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.code !== "KeyF" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement | null)?.tagName ?? "")) return; if (ui?.phase === "ready" && ui.mode !== "enter") press.current(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [ui?.phase, ui?.mode]); // eslint-disable-line react-hooks/exhaustive-deps
   // At the end of the guided tour the views it kept are offered, for a moment.
   // A moment kept by itself drops into the button; not more than one every few seconds.
@@ -140,7 +140,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
           <span className="v-cap" role="status">{lost ? "Não foi possível carregar as pessoas. Verifique a internet e tente de novo." : ui.gathering ? "As pessoas estão chegando…" : "Elas andam, conversam, sentam e trabalham nas mesas com computador."}</span>
         </div>
       )}
-      {ready && photos && ui.mode !== "enter" && !open && <button className={`v-camera ${touch && !follow ? "high" : ""}`} disabled={taken >= EXTRA} title={taken >= EXTRA ? `As ${EXTRA} fotos já foram tiradas. Tire uma da lista para fazer outra.` : "Fotografar esta vista (tecla F)"} aria-label="Fotografar esta vista" onClick={click}><Retro />{taken > 0 && <em>{taken}</em>}</button>}
+      {ready && photos?.user && ui.mode !== "enter" && !open && <button className={`v-camera ${touch && !follow ? "high" : ""}`} disabled={taken >= EXTRA} title={taken >= EXTRA ? `As ${EXTRA} fotos já foram tiradas. Tire uma da lista para fazer outra.` : "Fotografar esta vista (tecla F)"} aria-label="Fotografar esta vista" onClick={click}><Retro />{taken > 0 && <em>{taken}</em>}</button>}
       {flash > 0 && <i key={flash} className="v-flash" aria-hidden="true" />}
       {ready && photos && open === "photos" && <PhotoPanel api={photos} visit={visit!} />}
       {ready && !follow && photos && ended && open !== "photos" && <button className="v-said" onClick={() => { setEnded(false); visit?.lookOff(); setOpen("photos"); }}>📷 {photos.list.length} momentos do passeio guardados. Receber imagens fotorrealistas por e-mail?</button>}
