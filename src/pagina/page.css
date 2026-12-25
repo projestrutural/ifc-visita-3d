@@ -20,3 +20,8 @@
 @media (max-width: 767px) { .t-panel { background: color-mix(in srgb, var(--card) 82%, transparent); backdrop-filter: blur(5px); max-height: 62%; } .t-panel:not(.small) .t-head { position: sticky; top: -22px; z-index: 1; margin: -22px -22px 0; padding: 14px 22px 10px; background: var(--card); } .t-panel:not(.small) h1 { font-size: 20px; } }
 
 .t-on { display: flex; gap: 10px; align-items: flex-start; min-width: 0; padding: 2px 0; cursor: pointer; } .t-on input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent, #2f6bff); } .t-off b { opacity: .6; } .t-off .t-layer { display: none; }
+
+/* The account, in the tour opened by itself */
+.t-account { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; z-index: 100; } .t-account[hidden] { display: none; }
+.t-user { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; color: var(--muted); } .t-user > span { flex: 1; min-width: 12rem; line-height: 1.4; } .t-user button { min-height: 44px; border-radius: 9px; }
+.t-user button:not(.t-sec) { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 10px 0 0; font-size: 14px; color: var(--ink); } .t-user button span { overflow-wrap: anywhere; text-align: left; } .t-user i { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font-style: normal; font-weight: 600; } .t-user .t-sec { color: var(--ink); }

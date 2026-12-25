@@ -18,11 +18,12 @@ import { useUnreal } from "./useUnreal";
 import { packPhotos } from "@app/lib/visit/fotos";
 import { sameViews } from "./iguais";
 import { usePhotos } from "./usePhotos";
+import { useAccount } from "./useAccount";
 import workerUrl from "./convert.worker?worker&url";
 import "@app/styles.css";
 import "./page.css";
 
-const root = document.documentElement; root.dataset.theme ||= matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+const root = document.documentElement;
 const here = (p: string) => new URL(p, document.baseURI).href;
 const bytesOf = async (p: string) => { const r = await fetch(here(p)); if (!r.ok) throw new Error(`não carregou ${p} (${r.status})`); return r.arrayBuffer(); };
 // The hosted page runs in a sealed frame that only takes classic workers, so module syntax is removed first.
@@ -64,7 +65,7 @@ function App() {
     window.addEventListener("message", hear); return () => window.removeEventListener("message", hear);
   }, []);
   const meet = useMeet(visit, ui?.phase === "ready" && ui.mode !== "enter", ui?.who);
-  const unreal = useUnreal(visit, () => tour?.title ?? ""), photos = usePhotos(visit, () => tour?.title ?? "");
+  const unreal = useUnreal(visit, () => tour?.title ?? ""), photos = usePhotos(visit, () => tour?.title ?? items.find((x) => x.meta && !x.empty && !x.far && !x.skip)?.name.replace(/\.ifc$/i, "") ?? ""), account = useAccount(), [mine, setMine] = useState(false);
   const patch = (id: string, p: Partial<Item>) => setItems((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
   useEffect(() => { void (async () => {
@@ -229,6 +230,8 @@ function App() {
         <section className={`card t-panel ${drag ? "drag" : ""} ${small ? "small" : ""}`}>
           <div className="t-head"><h1>{tour?.title ?? "Tour virtual IFC 3D"}</h1>{items.length > 0 && <button className="t-fold" aria-expanded={!small} onClick={() => setSmall(!small)}><span>{small ? "Expandir" : "Recolher"}</span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={small ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} /></svg></button>}</div>
           {small ? <div className="t-bar"><span role="status">{pending ? `Preparando ${pending} de ${items.length} modelos…` : `${items.length} ${items.length > 1 ? "modelos" : "modelo"}${notes ? ` · ${notes} com aviso` : ""}`}</span>{ready3d.length > 0 && <button className="primary" disabled={busy || !open.length} onClick={() => setVisiting(true)}>{result ? "Visitar de novo" : tour ? "Iniciar tour" : "Visitar"}</button>}</div> : <>
+          {account && (account.email ? <div className="t-user"><button aria-expanded={mine} onClick={() => setMine(!mine)}><i aria-hidden="true">{account.email[0]!.toUpperCase()}</i><span>{account.email}</span></button>{mine && <button className="t-sec" onClick={() => { setMine(false); account.leave(); }}>Sair da conta</button>}</div>
+            : <div className="t-user"><button className="t-sec" onClick={account.enter}>👤 Entrar</button><span>Para receber imagens fotorrealistas do tour por e-mail. A conta é a mesma do IFC Merger.</span></div>)}
           {wait && <p role="status">{wait}</p>}
           {!items.length && !wait && <p>Abra os IFC de um projeto e caminhe por dentro dele. No final, a página mostra se este aparelho dá conta.</p>}
           {error && <p className="t-err" role="alert">{error}</p>}
@@ -243,7 +246,7 @@ function App() {
             {!items.length && !TOUR && <button className="t-sec" disabled={!ready} onClick={() => void sample()}>Ver um exemplo</button>}
           </div>
           {text && <textarea readOnly value={text} rows={8} onFocus={(e) => e.target.select()} aria-label="Resultado para copiar" />}
-          {!items.length && <p className="t-small">Os arquivos são lidos só neste aparelho e não são enviados. Arquitetura, estrutura e instalações podem vir em arquivos separados.</p>}</>}
+          {!items.length && <p className="t-small">Os arquivos são lidos só neste aparelho e não são enviados; só quem pede imagens fotorrealistas envia a cena da visita. Arquitetura, estrutura e instalações podem vir em arquivos separados.</p>}</>}
         </section>
         {visiting && <div className="visit"><div ref={input} className="visit-in" /><VisitBar visit={visit} ui={ui} title={tour?.title ?? open[0]?.name.replace(/\.ifc$/i, "") ?? ""} onExit={() => { void marks.flush(); exit(); }} adding={INSIDE ? undefined : adding} direct={tour?.direct} notes={marks} meet={meet} unreal={unreal} photos={photos} /></div>}
       </main>
