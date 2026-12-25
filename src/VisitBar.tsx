@@ -9,6 +9,7 @@ import type { NotesApi } from "./useNotes";
 import MeetPanel, { MeetName, type Line, type MeetApi } from "./MeetPanel";
 import PhotoPanel, { Retro, type PhotoApi } from "./PhotoPanel";
 import { EXTRA } from "./lib/visit/moments";
+import { caught } from "./lib/visit/about-photos";
 import UnrealPanel, { type UnrealApi } from "./UnrealPanel";
 import { PEOPLE } from "./lib/visit/people";
 import faces from "./lib/visit/people/people.webp?inline";
@@ -52,9 +53,12 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
   useEffect(() => { if (!last) return; if (open === "chat") { setRead(last.id); setFresh(false); return; } if (last.mine || last.id <= read) return; setFresh(true); const h = setTimeout(() => setFresh(false), 7000); return () => clearTimeout(h); }, [last?.id, open === "chat"]); // eslint-disable-line react-hooks/exhaustive-deps
   const [lost, setLost] = useState(false);
   // The camera: pictures chosen by the visitor, besides the automatic ones.
-  const [flash, setFlash] = useState(0), taken = photos?.list.filter((m) => m.mine).length ?? 0, click = () => { if (taken < EXTRA && photos?.shoot()) setFlash((n) => n + 1); }, press = useRef(click); press.current = click;
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.code !== "KeyF" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement | null)?.tagName ?? "")) return; if (!follow && ui?.phase === "ready" && ui.mode !== "enter") press.current(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [ui?.phase, ui?.mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [flash, setFlash] = useState(0), taken = photos?.list.filter((m) => m.mine).length ?? 0, click = () => { if (taken >= EXTRA || !photos) return; if (photos.shoot()) setFlash((n) => n + 1); else { setEnded(false); setOpen("photos"); } }, press = useRef(click); press.current = click;
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.code !== "KeyF" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement | null)?.tagName ?? "")) return; if (ui?.phase === "ready" && ui.mode !== "enter") press.current(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [ui?.phase, ui?.mode]); // eslint-disable-line react-hooks/exhaustive-deps
   // At the end of the guided tour the views it kept are offered, for a moment.
+  // A moment kept by itself drops into the button; not more than one every few seconds.
+  const auto = photos?.list.reduce((n, m) => (m.mine ? n : Math.max(n, m.id)), 0) ?? 0, dropped = useRef({ id: 0, at: 0 }), pics = useRef<HTMLButtonElement>(null);
+  useEffect(() => { const d = dropped.current; if (auto <= d.id) { if (!auto) d.id = 0; return; } d.id = auto; if (performance.now() - d.at < 3500 || open === "photos") return; const m = photos?.list.find((x) => x.id === auto); if (m) { d.at = performance.now(); caught(pics.current, pics.current?.parentElement, m.thumb); } }, [auto]); // eslint-disable-line react-hooks/exhaustive-deps
   const [ended, setEnded] = useState(false), was = useRef(ui?.mode), many = (photos?.list.length ?? 0) > 1;
   useEffect(() => { const before = was.current; was.current = ui?.mode; if (before === "tour" && ui?.mode === "walk" && many && photos?.state === "idle") setEnded(true); }, [ui?.mode]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!ended) return; const h = setTimeout(() => setEnded(false), 15000); return () => clearTimeout(h); }, [ended]);
@@ -136,10 +140,10 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
           <span className="v-cap" role="status">{lost ? "Não foi possível carregar as pessoas. Verifique a internet e tente de novo." : ui.gathering ? "As pessoas estão chegando…" : "Elas andam, conversam, sentam e trabalham nas mesas com computador."}</span>
         </div>
       )}
-      {ready && !follow && photos && ui.mode !== "enter" && !open && <button className={`v-camera ${touch ? "high" : ""}`} disabled={taken >= EXTRA} title={taken >= EXTRA ? `As ${EXTRA} fotos já foram tiradas. Tire uma da lista para fazer outra.` : "Fotografar esta vista (tecla F) · Premium"} aria-label="Fotografar esta vista" onClick={click}><Retro />{taken > 0 && <em>{taken}</em>}</button>}
+      {ready && photos && ui.mode !== "enter" && !open && <button className={`v-camera ${touch && !follow ? "high" : ""}`} disabled={taken >= EXTRA} title={taken >= EXTRA ? `As ${EXTRA} fotos já foram tiradas. Tire uma da lista para fazer outra.` : "Fotografar esta vista (tecla F)"} aria-label="Fotografar esta vista" onClick={click}><Retro />{taken > 0 && <em>{taken}</em>}</button>}
       {flash > 0 && <i key={flash} className="v-flash" aria-hidden="true" />}
-      {ready && !follow && photos && open === "photos" && <PhotoPanel api={photos} visit={visit!} />}
-      {ready && !follow && photos && ended && open !== "photos" && <button className="v-said" onClick={() => { setEnded(false); visit?.lookOff(); setOpen("photos"); }}>📷 {photos.list.length} momentos do passeio guardados. Receber imagens realistas por e-mail?</button>}
+      {ready && photos && open === "photos" && <PhotoPanel api={photos} visit={visit!} />}
+      {ready && !follow && photos && ended && open !== "photos" && <button className="v-said" onClick={() => { setEnded(false); visit?.lookOff(); setOpen("photos"); }}>📷 {photos.list.length} momentos do passeio guardados. Receber imagens fotorrealistas por e-mail?</button>}
       {ready && !follow && unreal && open === "unreal" && <UnrealPanel api={unreal} />}
       {ready && !follow && open === "sun" && (
 <SunPanel visit={visit!} ui={ui} />
@@ -170,11 +174,11 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
           <button className={open === "measure" ? "on" : ""} aria-expanded={open === "measure"} onClick={() => { setNote(null); tog("measure"); }}><Ic n="ruler" /><span>Medir</span></button></>}
           <button aria-expanded={open === "sun"} onClick={() => tog("sun")}><Ic n="sun" /><span>Sol</span></button>
           <button className={ui.city.state === "on" ? "on" : ""} aria-expanded={open === "city"} onClick={() => tog("city")}><Ic n="city" /><span>Vizinhança</span></button>
-          {photos && <button aria-expanded={open === "photos"} title="Imagens realistas por e-mail" onClick={() => { setEnded(false); tog("photos"); }}><Ic n="photos" /><span>Imagens</span>{photos.list.length > 0 && <em className="here">{photos.list.length}</em>}</button>}
           {unreal && <button aria-expanded={open === "unreal"} title="Recurso Premium" onClick={() => tog("unreal")}><Ic n="unreal" /><span>Unreal</span></button>}
           {ui.storeys.length > 1 && <button aria-expanded={open === "level"} onClick={() => tog("level")}><Ic n="level" /><span>Pavimentos</span></button>}
         </>}
         {ready && !follow && adding && <button aria-expanded={open === "models"} title="Adicionar ou excluir modelos IFC" onClick={() => tog("models")}><Ic n="models" /><span>Modelos</span></button>}
+        {ready && photos && <button ref={pics} aria-expanded={open === "photos"} className="v-pics" title="Capturas: receba imagens fotorrealistas por e-mail" onClick={() => { setEnded(false); tog("photos"); }}><Ic n="photos" /><span>Capturas</span>{photos.list.length > 0 && <em className="here">{photos.list.length}</em>}</button>}
         {ready && meet && <button className={`v-meet ${open === "chat" ? "on" : ""}`} aria-expanded={open === "chat"} aria-label={`Bate-papo${unread ? `, ${unread} não lidas` : ""}`} title={touch ? undefined : "Tecla T abre o bate-papo"} onClick={() => tog("chat")}><Ic n="chat" /><span>Bate-papo</span>{unread > 0 ? <em>{unread}</em> : meet.people.length > 0 && <em className="here">{meet.people.length + 1}</em>}</button>}
         {ready && !!document.documentElement.requestFullscreen && <button className="v-full" onClick={full}><Ic n="full" /><span>Tela cheia</span></button>}
         <button className="v-exit" title={direct ? "Abrir no IFC Merger" : undefined} aria-label={direct ? "Abrir no IFC Merger" : undefined} onClick={onExit}><Ic n={direct ? "merger" : "exit"} /><span>{direct ? "IFC Merger" : follow ? "Sair do tour" : "Sair"}</span></button>

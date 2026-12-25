@@ -610,7 +610,7 @@ export class Visit {
   /** Keeps the view of now too. */
   keepView() { this.aim1 = true; this.dirty = 3; }
   private album(now: number) {
-    const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !this.remote && this.xk === 0 && !this.ui.xray, hand = this.aim1; if (!this.ground || (!hand && (!walking || this.ui.third || this.sit || !["walk", "tour"].includes(this.ui.mode)))) return;
+    const walking = this.ui.phase === "ready" && !this.airborne && !this.ride && !(this.remote && (this.remote.third || this.remote.ride || this.remote.top !== undefined)) && this.xk === 0 && !this.ui.xray, hand = this.aim1; if (!this.ground || (!hand && (!walking || this.ui.third || this.sit || !["walk", "tour", "follow"].includes(this.ui.mode)))) return;
     const c = this.camera, cr = this.crowd, s: Shot = { ground: this.ground, eye: hand ? c.position : this.head, yaw: hand ? c.rotation.y : this.yaw, pitch: hand ? c.rotation.x : this.pitch, sun: this.sunDir, people: cr?.root.visible ? cr.folk : [], seats: this.world!.seats, posed: () => cr?.posed() ?? [], canvas: this.o.renderer.domElement };
     if (hand) { this.aim1 = false; this.moments.add(s, Math.min(75, c.fov)); } else this.moments.watch(now, s);
   }
