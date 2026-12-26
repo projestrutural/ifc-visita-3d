@@ -4,7 +4,7 @@
 import type { SceneParts } from "./cena";
 import type { PhotoParts } from "./fotos";
 import type { ViewKey, PhotoView } from "./tour-link";
-import { Moments, type Moment, type Scene as Shot } from "./moments";
+import { Moments, type Frozen, type Moment, type Scene as Shot } from "./moments";
 import * as THREE from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -13,7 +13,7 @@ import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { disciplineOf, Finishes, repaint, type ConcreteFinish, type PaletteName, type SteelFinish, type CeilingFinish, type DoorFinish, type FloorFinish, type Kind, type WallFinish, type Look } from "./finishes";
 import { Orbit, type OrbitUi } from "./orbit";
-import { captionSize, drawCaption, type CutLine } from "./legenda";
+import { captionSize, drawCaption, type Caption, type CutLine } from "./legenda";
 import { Roam } from "./roam";
 import { NONE, Section } from "./section";
 import type { Extras } from "./tour-link";
@@ -185,6 +185,7 @@ export class Visit {
     const n = await buildWorld(sources, this.fin, phone ? ROOMY : 6e6, progress, () => !this.dead, { bearing: w.bearing, structured: all.some((s) => (s.layer ?? disciplineOf(s.meta)) === "struct"), dressed: all.some((s) => (s.layer ?? disciplineOf(s.meta)) === "arch") });
     if (!n || this.dead) return false;
     while (this.busy || this.flight || this.orbit) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; } // not in the middle of a flight or in the lift
+    if (n.blocks.length) await this.beforeModels?.(); if (this.dead) return false;
     this.o.sources.push(...sources); if (!n.blocks.length) return false;
     const bare = !w.doors.length && n.doors.length > 0, deep = bare || n.blocks.some((b) => b.kind === "site" || ((b.kind === "floor" || b.kind === "concrete") && b.box.min.y < w.groundY - (b.kind === "floor" ? 1.5 : 0.3)));
     w.blocks.push(...n.blocks); w.doors.push(...n.doors); w.belts.push(...n.belts); assignWays(w.belts); w.box.union(n.box); w.root.add(n.root);
@@ -203,6 +204,7 @@ export class Visit {
     const w = this.world, g = this.ground; if (!w || !g || this.dead) return false;
     while (this.busy || this.flight || this.orbit) { await new Promise((ok) => setTimeout(ok, 200)); if (this.dead) return false; }
     const left = this.o.sources.filter((s) => s.id !== id); if (!left.length || left.length === this.o.sources.length) return false;
+    await this.beforeModels?.(); if (this.dead) return false;
     this.stopTour(); this.move = null; this.o.sources.splice(0, this.o.sources.length, ...left);
     const out = new Set(w.blocks.filter((b) => b.src === id)), shapes = new Set([...out].map((b) => b.geometry)), away = w.doors.filter((d) => d.src === id);
     for (const v of this.veils.filter((x) => shapes.has(x.mesh.geometry))) this.scene.remove(v.mesh); const kept = this.veils.filter((x) => !shapes.has(x.mesh.geometry)); this.veils.splice(0, this.veils.length, ...kept);
@@ -628,8 +630,8 @@ export class Visit {
   /** How many people live in the building. False when they could not be loaded. */
   /** What another engine needs to draw this visit: the building as it stands now, the sun and the visitor. */
   sceneParts(): SceneParts { const w = this.world!; return { root: w.root, skip: new Set(w.blocks.filter((b) => b.barrier).map((b) => b.mesh)), feet: this.feet.clone(), yaw: this.yaw, sun: this.sunDir.clone(), night: this.sunDir.y < 0.03 }; }
-  async photoParts(/** the place on Earth goes along */ local = true, /** the buildings around it too */ around = true): Promise<PhotoParts> { const near = around ? await this.city?.neighbours() : null, n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); const spot = !local ? null : this.o.map || (this.city && this.city.mode !== "none") ? this.spotAt : null; // coordinates written in the IFC alone are often those of the template
-    return { ...this.sceneParts(), ...n, leaves: this.world!.doors.flatMap((x) => x.leaves.map((q) => q.group)), doorsAt: (m) => this.doorsAt(m), lookKey: (m) => this.lookKey(m.look ?? this.looks()), dressed: (l, f) => this.dressed(l, f), where: spot ? (m) => onEarth(spot, this.o.origin, m.p, m.yaw) : undefined, storeyOf: (m) => { const k = this.cutOf(m).floor; if (k >= 0) return plain(this.world!.storeys[k]!.name); const f = this.floorOf(m); return f.inside && !m.cut ? f.name : null; }, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [])] }; } // a structure by itself stands on a plain floor, with its foundations in sight
+  async photoParts(/** the place on Earth goes along */ local = true, /** the buildings around it too */ around = true, /** photographed in the visit, where the lawn is always in sight */ here = false): Promise<PhotoParts> { const near = around ? await this.city?.neighbours() : null, n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); const spot = !local ? null : this.o.map || (this.city && this.city.mode !== "none") ? this.spotAt : null; // coordinates written in the IFC alone are often those of the template
+    return { ...this.sceneParts(), ...n, leaves: this.world!.doors.flatMap((x) => x.leaves.map((q) => q.group)), doorsAt: (m) => this.doorsAt(m), lookKey: (m) => this.lookKey(m.look ?? this.looks()), dressed: (l, f) => this.dressed(l, f), where: spot ? (m) => onEarth(spot, this.o.origin, m.p, m.yaw) : undefined, storeyOf: (m) => { const k = this.cutOf(m).floor; if (k >= 0) return plain(this.world!.storeys[k]!.name); const f = this.floorOf(m); return f.inside && !m.cut ? f.name : null; }, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && (here || this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site")) ? [this.grass] : [])] }; } // photographed in the merger, a structure by itself stands on a plain floor, with its foundations in sight
   /** Views chosen in the merger, as moments to photograph. */
   framed(l: PhotoView[]): Moment[] {
     const o = this.o.origin; return l.map((v, i) => { const p = new THREE.Vector3(...v.p).add(o), d = new THREE.Vector3(...v.alvo).add(o).sub(p).normalize(), b = v.corte;
@@ -637,7 +639,7 @@ export class Visit {
   }
   /** The same view, seen by several people of one link, is calculated once: what tells it apart, and the finishes in use. */
   async sameViews(l: Moment[]): Promise<{ grupo: string; det: ViewKey[] }> {
-    const o = this.o.origin, r = (n: number) => Math.round(n * 1000) / 1000, look = [4, !!this.city && this.city.mode !== "none", this.world!.original, this.o.sources.map((s) => [s.name ?? "", s.meta.length, s.hidden.size, [...s.hidden].reduce((a, b) => a + b, 0)].join()).sort()]; // the same models and elements
+    const o = this.o.origin, r = (n: number) => Math.round(n * 1000) / 1000, look = [5, !!this.city && this.city.mode !== "none", this.world!.original, this.o.sources.map((s) => [s.name ?? "", s.meta.length, s.hidden.size, [...s.hidden].reduce((a, b) => a + b, 0)].join()).sort()]; // the same models and elements
     const sum = async (x: unknown) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(x))))].map((b) => b.toString(16).padStart(2, "0")).join(""), grupo = await sum(look);
     // Finishes, doors standing open near by and whether there are people: as they were when each view was kept.
     const state = await Promise.all(l.map(async (m) => (await sum([m.look && this.lookKey(m.look), (m.doors ?? []).filter(([i, k]) => k > 0.3 && this.world!.doors[i]!.center.distanceTo(m.p) < 14).map(([i, , side]) => [i, side]), m.people.length > (m.me ? 1 : 0), m.cut?.faces?.map((x) => x.map((y) => Math.round(y * 100))) ?? 0])).slice(0, 10)));
@@ -658,6 +660,17 @@ export class Visit {
     return { floor, lines: (y) => F.filter((f) => Math.abs(f[1]) <= 0.7).map((f): CutLine => [f[0], f[2], f[3] + f[1] * (y + 1.2)]).filter(([a, b, d]) => [B.min.x, B.max.x].some((x) => [B.min.z, B.max.z].some((z) => a * x + b * z + d < -0.3))) };
   }
   /** What was asked to be written on these views, drawn over nothing. */
+  /** Called when the models are about to change, with the visit still as it was: the pictures kept so far are packed (usePhotos.ts). */
+  beforeModels: (() => Promise<void>) | null = null;
+  /** All that may be written on these views, worked out now, for when what to write is chosen after the models changed. */
+  async captionLater(l: Moment[]): Promise<Frozen["legenda"]> {
+    const w = this.world!, credit = (await this.city?.neighbours()) ? "Prédios vizinhos © colaboradores do OpenStreetMap" : "", all = new Map<number, { c: Omit<Caption, "name" | "notes">; notes: Blob | null }>();
+    for (const m of l) {
+      const { inside, at: here, name: floor } = this.floorOf(m), cut = this.cutOf(m), at = cut.floor >= 0 ? cut.floor : here, [W, H] = captionSize(m.aspect), paper = m.notes?.length ? await this.notes.paint(m.notes, m, m.high ?? 800, W, H) : null;
+      all.set(m.id, { notes: paper ? await new Promise<Blob | null>((ok) => paper.toBlob(ok, "image/png")) : null, c: { credit: m.cut ? "" : credit, storey: inside && !m.cut ? floor : null, cuts: at >= 0 ? cut.lines(w.storeys[at]!.y) : [], planOf: cut.floor >= 0 ? plain(w.storeys[cut.floor]!.name) : null, plan: at >= 0 ? await this.floorPlan(at) : null, at: { x: m.p.x, z: m.p.z, yaw: m.yaw, pitch: m.pitch, fov: m.fov, aspect: m.aspect } } });
+    }
+    return async (id, o, name) => { const x = all.get(id); if (!x) return null; const notes = o.notas && x.notes ? await createImageBitmap(x.notes) : null, b = await drawCaption({ ...x.c, name, notes }, o); notes?.close(); return b; };
+  }
   async captions(l: Moment[], o: Extras | undefined, name: string): Promise<(Blob | null)[]> {
     const w = this.world; const credit = (await this.city?.neighbours()) ? "Prédios vizinhos © colaboradores do OpenStreetMap" : ""; o ??= { nome: false, mapa: false, pavimento: false }; if (!w || !this.ground || !(o.nome || o.mapa || o.pavimento || o.notas || credit)) return []; const out: (Blob | null)[] = [];
     for (const m of l) {

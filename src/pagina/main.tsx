@@ -80,13 +80,11 @@ function App() {
   })(); }, []);
 
   const queue = useRef(Promise.resolve()), gone = useRef(new Set<string>());
-  /** The pictures kept so far showed other models: they cannot be made any more. */
-  const dropShots = () => { const m = live.current.visit?.moments, n = m?.list.length ?? 0; m?.clear(); return n ? ` ${n === 1 ? "A captura feita antes saiu da lista" : `As ${n} capturas feitas antes saíram da lista`}, porque mostravam outros modelos.` : ""; };
   /** Closes one model, in the visit too. The others stay as they are. */
   const drop = async (x: Item) => {
     if (gone.current.has(x.id)) return; gone.current.add(x.id); while (joining.current) await new Promise((ok) => setTimeout(ok, 150)); // one change at a time
     setError("");
-    if (visiting && x.meta && inside.current.has(x.id)) { setJoin({ text: `Retirando ${x.name}…` }); await new Promise((ok) => setTimeout(ok, 30)); await viewer.current!.shrinkVisit(x.id); setJoin({ text: `${x.name} saiu da visita.${dropShots()}` }); }
+    if (visiting && x.meta && inside.current.has(x.id)) { setJoin({ text: `Retirando ${x.name}…` }); await new Promise((ok) => setTimeout(ok, 30)); await viewer.current!.shrinkVisit(x.id); setJoin({ text: `${x.name} saiu da visita.` }); }
     inside.current.delete(x.id); const left = all.current.filter((y) => y.id !== x.id), base = left.find((y) => y.stand);
     setItems(left.map((y) => (y === base ? { ...y, note: undefined, fix: undefined } : y.stand && base ? { ...y, note: undefined, fix: undefined, ...place(y.stand, base) } : y)));
     if (x.meta) await viewer.current!.remove(x.id); if (!left.length) setResult(null);
@@ -135,7 +133,7 @@ function App() {
     if (!waiting || asks || joining.current) return;
     joining.current = true; inside.current.add(waiting.id); const x = waiting, say = (text: string) => setJoin({ text });
     say(`Incluindo ${x.name} na visita…`);
-    void viewer.current!.growVisit([forVisit(x)], (p) => say(`Incluindo ${x.name} na visita… ${p}%`)).then((ok) => setJoin({ text: ok ? `${x.name} já está na visita${x.layer === "arch" ? "" : ". Use o Raio X para ver através das paredes"}.${dropShots()}` : `${x.name} não tem nada para mostrar na visita.` })).catch((e) => setJoin({ text: `Não foi possível incluir ${x.name}: ${e instanceof Error ? e.message : e}` })).finally(() => { joining.current = false; setItems((l) => [...l]); });
+    void viewer.current!.growVisit([forVisit(x)], (p) => say(`Incluindo ${x.name} na visita… ${p}%`)).then((ok) => setJoin({ text: ok ? `${x.name} já está na visita${x.layer === "arch" ? "" : ". Use o Raio X para ver através das paredes"}.` : `${x.name} não tem nada para mostrar na visita.` })).catch((e) => setJoin({ text: `Não foi possível incluir ${x.name}: ${e instanceof Error ? e.message : e}` })).finally(() => { joining.current = false; setItems((l) => [...l]); });
   });
   useEffect(() => { if (!join || joining.current) return; const h = setTimeout(() => setJoin(null), 7000); return () => clearTimeout(h); }, [join, items]);
   const align = async (x: Item) => {

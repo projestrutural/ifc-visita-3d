@@ -12,7 +12,7 @@ export interface PhotoParts extends SceneParts { kinds: Map<THREE.Material, stri
 /** Above this the pieces that matter least to these views (small, far away) stay out. */
 const PHONE = 110e6, MOST = 220e6;
 /** What the server takes (supabase: imagens_mb, 48). */
-const LIMIT = 46e6;
+export const LIMIT = 46e6;
 export async function packPhotos(s: PhotoParts, list: Moment[], titulo: string, /** transparent pictures to lay over the finished ones (legenda.ts) */ over: (Blob | null)[] = [], /** views whose picture already exists: the model goes only for the others */ done: boolean[] = [], /** scenes that share one request */ parts = 1, /** 0 to 100 */ onPct: (pct: number) => void = () => undefined): Promise<{ blob: Blob; left: number }> {
   const SENT = LIMIT / parts; let most = (matchMedia("(pointer: coarse)").matches ? PHONE : MOST) / parts;
   for (;;) { const r = await pack(s, list, titulo, most, over, done, onPct); if (r.blob.size <= SENT) return r; if (most < 12e6 / parts) throw new Error("a cena é grande demais"); most = Math.min(most, r.raw) * Math.min(0.85, (SENT / r.blob.size) * 0.92); }

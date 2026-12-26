@@ -7,7 +7,7 @@ import type { Extras } from "./tour-link";
 export const captionSize = (aspect: number): [number, number] => { const w = aspect >= 1 ? 2560 : 1440; return [w, Math.round(w / aspect)]; };
 /** Where a section box cuts the plan: the sides that go through it (what stays is where nx·x + nz·z + d ≥ 0). */
 export type CutLine = [nx: number, nz: number, d: number];
-export interface Caption { /** upright cuts of the section box */ cuts?: CutLine[]; /** cut from above: the storey in sight */ planOf?: string | null; /** sketches and measures, already in this size */ notes?: HTMLCanvasElement | null; name: string; /** owed to who made the map */ credit: string; /** null outside the building */ storey: string | null; plan: FloorPlan | null; at: { x: number; z: number; yaw: number; pitch: number; fov: number; /** width / height of the picture */ aspect: number } }
+export interface Caption { /** upright cuts of the section box */ cuts?: CutLine[]; /** cut from above: the storey in sight */ planOf?: string | null; /** sketches and measures, already in this size */ notes?: HTMLCanvasElement | ImageBitmap | null; name: string; /** owed to who made the map */ credit: string; /** null outside the building */ storey: string | null; plan: FloorPlan | null; at: { x: number; z: number; yaw: number; pitch: number; fov: number; /** width / height of the picture */ aspect: number } }
 const FONT = "system-ui, 'Segoe UI', Roboto, sans-serif";
 export function drawCaption(c: Caption, o: Extras): Promise<Blob | null> {
   const [W, H] = captionSize(c.at.aspect); let foot = 48; // on a tall picture the plan goes above the name
