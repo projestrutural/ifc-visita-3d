@@ -628,7 +628,7 @@ export class Visit {
   /** How many people live in the building. False when they could not be loaded. */
   /** What another engine needs to draw this visit: the building as it stands now, the sun and the visitor. */
   sceneParts(): SceneParts { const w = this.world!; return { root: w.root, skip: new Set(w.blocks.filter((b) => b.barrier).map((b) => b.mesh)), feet: this.feet.clone(), yaw: this.yaw, sun: this.sunDir.clone(), night: this.sunDir.y < 0.03 }; }
-  async photoParts(/** the place on Earth goes along */ local = true): Promise<PhotoParts> { const near = await this.city?.neighbours(), n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); const spot = !local ? null : this.o.map || (this.city && this.city.mode !== "none") ? this.spotAt : null; // coordinates written in the IFC alone are often those of the template
+  async photoParts(/** the place on Earth goes along */ local = true, /** the buildings around it too */ around = true): Promise<PhotoParts> { const near = around ? await this.city?.neighbours() : null, n = this.fin.names(); n.kinds.set(NEIGHBOURS, "vizinhos"); const spot = !local ? null : this.o.map || (this.city && this.city.mode !== "none") ? this.spotAt : null; // coordinates written in the IFC alone are often those of the template
     return { ...this.sceneParts(), ...n, leaves: this.world!.doors.flatMap((x) => x.leaves.map((q) => q.group)), doorsAt: (m) => this.doorsAt(m), lookKey: (m) => this.lookKey(m.look ?? this.looks()), dressed: (l, f) => this.dressed(l, f), where: spot ? (m) => onEarth(spot, this.o.origin, m.p, m.yaw) : undefined, storeyOf: (m) => { const k = this.cutOf(m).floor; if (k >= 0) return plain(this.world!.storeys[k]!.name); const f = this.floorOf(m); return f.inside && !m.cut ? f.name : null; }, bearing: this.world!.bearing, more: [...(near ? [near] : []), ...(this.grass && this.world!.blocks.some((b) => b.kind === "wall" || b.kind === "site") ? [this.grass] : [])] }; } // a structure by itself stands on a plain floor, with its foundations in sight
   /** Views chosen in the merger, as moments to photograph. */
   framed(l: PhotoView[]): Moment[] {
@@ -637,7 +637,7 @@ export class Visit {
   }
   /** The same view, seen by several people of one link, is calculated once: what tells it apart, and the finishes in use. */
   async sameViews(l: Moment[]): Promise<{ grupo: string; det: ViewKey[] }> {
-    const o = this.o.origin, r = (n: number) => Math.round(n * 1000) / 1000, look = [3, !!this.city && this.city.mode !== "none", this.world!.original];
+    const o = this.o.origin, r = (n: number) => Math.round(n * 1000) / 1000, look = [4, !!this.city && this.city.mode !== "none", this.world!.original, this.o.sources.map((s) => [s.name ?? "", s.meta.length, s.hidden.size, [...s.hidden].reduce((a, b) => a + b, 0)].join()).sort()]; // the same models and elements
     const sum = async (x: unknown) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(x))))].map((b) => b.toString(16).padStart(2, "0")).join(""), grupo = await sum(look);
     // Finishes, doors standing open near by and whether there are people: as they were when each view was kept.
     const state = await Promise.all(l.map(async (m) => (await sum([m.look && this.lookKey(m.look), (m.doors ?? []).filter(([i, k]) => k > 0.3 && this.world!.doors[i]!.center.distanceTo(m.p) < 14).map(([i, , side]) => [i, side]), m.people.length > (m.me ? 1 : 0), m.cut?.faces?.map((x) => x.map((y) => Math.round(y * 100))) ?? 0])).slice(0, 10)));

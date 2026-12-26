@@ -80,11 +80,13 @@ function App() {
   })(); }, []);
 
   const queue = useRef(Promise.resolve()), gone = useRef(new Set<string>());
+  /** The pictures kept so far showed other models: they cannot be made any more. */
+  const dropShots = () => { const m = live.current.visit?.moments, n = m?.list.length ?? 0; m?.clear(); return n ? ` ${n === 1 ? "A captura feita antes saiu da lista" : `As ${n} capturas feitas antes saíram da lista`}, porque mostravam outros modelos.` : ""; };
   /** Closes one model, in the visit too. The others stay as they are. */
   const drop = async (x: Item) => {
     if (gone.current.has(x.id)) return; gone.current.add(x.id); while (joining.current) await new Promise((ok) => setTimeout(ok, 150)); // one change at a time
     setError("");
-    if (visiting && x.meta && inside.current.has(x.id)) { setJoin({ text: `Retirando ${x.name}…` }); await new Promise((ok) => setTimeout(ok, 30)); await viewer.current!.shrinkVisit(x.id); setJoin({ text: `${x.name} saiu da visita.` }); }
+    if (visiting && x.meta && inside.current.has(x.id)) { setJoin({ text: `Retirando ${x.name}…` }); await new Promise((ok) => setTimeout(ok, 30)); await viewer.current!.shrinkVisit(x.id); setJoin({ text: `${x.name} saiu da visita.${dropShots()}` }); }
     inside.current.delete(x.id); const left = all.current.filter((y) => y.id !== x.id), base = left.find((y) => y.stand);
     setItems(left.map((y) => (y === base ? { ...y, note: undefined, fix: undefined } : y.stand && base ? { ...y, note: undefined, fix: undefined, ...place(y.stand, base) } : y)));
     if (x.meta) await viewer.current!.remove(x.id); if (!left.length) setResult(null);
@@ -128,12 +130,12 @@ function App() {
   // Models that become ready with the visit open join it, one at a time; one that is out of place waits for an answer.
   const inside = useRef(new Set<string>()), joining = useRef(false), [join, setJoin] = useState<{ text: string; until?: number } | null>(null), [kept, setKept] = useState<string[]>([]);
   const waiting = visiting && ui?.phase === "ready" ? items.find((x) => x.meta && x.stand && !x.empty && !x.skip && !inside.current.has(x.id)) : undefined, asks = waiting?.note && !kept.includes(waiting.id) ? waiting : undefined;
-  const forVisit = (x: Item) => { const f = x.from?.filters ?? defaultFilters(x.meta!).filters; viewer.current!.setVisible(x.id, true); const types = f.types.filter((t) => !visitShows(t, x.layer!)); x.off = excludedIds(x.meta!, { ...f, types }); if (types.includes("IFCBUILDINGELEMENTPROXY")) { const tv = x.meta!.filter((m) => m.type === "IFCBUILDINGELEMENTPROXY" && (screenKind(`${m.name ?? ""} ${m.family}`) || isBed(`${m.name ?? ""} ${m.family}`))); if (tv.length) { const off = excludedIds(x.meta!, { ...f, types: types.filter((t) => t !== "IFCBUILDINGELEMENTPROXY") }); x.off = new Set(x.off); for (const m of tv) if (!off.has(m.id)) x.off.delete(m.id); } } /* televisions drawn as generic elements are shown */ return { id: x.id, name: x.name, meta: x.meta!, layer: x.layer, off: x.off, hints: x.hints?.doors }; };
+  const forVisit = (x: Item) => { const f = x.from?.filters ?? defaultFilters(x.meta!).filters; viewer.current!.setVisible(x.id, true); if (tour?.photos) { x.off = excludedIds(x.meta!, f); return { id: x.id, name: x.name, meta: x.meta!, layer: x.layer, off: x.off, hints: x.hints?.doors }; } /* pictures of the merger: exactly what was on its screen */ const types = f.types.filter((t) => !visitShows(t, x.layer!)); x.off = excludedIds(x.meta!, { ...f, types }); if (types.includes("IFCBUILDINGELEMENTPROXY")) { const tv = x.meta!.filter((m) => m.type === "IFCBUILDINGELEMENTPROXY" && (screenKind(`${m.name ?? ""} ${m.family}`) || isBed(`${m.name ?? ""} ${m.family}`))); if (tv.length) { const off = excludedIds(x.meta!, { ...f, types: types.filter((t) => t !== "IFCBUILDINGELEMENTPROXY") }); x.off = new Set(x.off); for (const m of tv) if (!off.has(m.id)) x.off.delete(m.id); } } /* televisions drawn as generic elements are shown */ return { id: x.id, name: x.name, meta: x.meta!, layer: x.layer, off: x.off, hints: x.hints?.doors }; };
   useEffect(() => {
     if (!waiting || asks || joining.current) return;
     joining.current = true; inside.current.add(waiting.id); const x = waiting, say = (text: string) => setJoin({ text });
     say(`Incluindo ${x.name} na visita…`);
-    void viewer.current!.growVisit([forVisit(x)], (p) => say(`Incluindo ${x.name} na visita… ${p}%`)).then((ok) => setJoin({ text: ok ? `${x.name} já está na visita${x.layer === "arch" ? "" : ". Use o Raio X para ver através das paredes"}.` : `${x.name} não tem nada para mostrar na visita.` })).catch((e) => setJoin({ text: `Não foi possível incluir ${x.name}: ${e instanceof Error ? e.message : e}` })).finally(() => { joining.current = false; setItems((l) => [...l]); });
+    void viewer.current!.growVisit([forVisit(x)], (p) => say(`Incluindo ${x.name} na visita… ${p}%`)).then((ok) => setJoin({ text: ok ? `${x.name} já está na visita${x.layer === "arch" ? "" : ". Use o Raio X para ver através das paredes"}.${dropShots()}` : `${x.name} não tem nada para mostrar na visita.` })).catch((e) => setJoin({ text: `Não foi possível incluir ${x.name}: ${e instanceof Error ? e.message : e}` })).finally(() => { joining.current = false; setItems((l) => [...l]); });
   });
   useEffect(() => { if (!join || joining.current) return; const h = setTimeout(() => setJoin(null), 7000); return () => clearTimeout(h); }, [join, items]);
   const align = async (x: Item) => {
@@ -170,7 +172,7 @@ function App() {
     const l = tour?.photos; if (!l || shot.current) return;
     if (error) { shot.current = true; tell({ t: "imagens", passo: "falhou", erro: error }); return; }
     if (!visit || (ui?.phase !== "ready" && ui?.phase !== "empty")) return; shot.current = true;
-    void (async () => { if (ui.phase === "empty") throw new Error("os modelos não têm elementos para mostrar"); const m = visit.framed(l), same = await sameViews(visit, m), { blob } = await packPhotos(await visit.photoParts(tour.legenda?.local !== false), m, tour.title, await visit.captions(m, tour.legenda, tour.title), same?.sem); tell({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: tour.title, ...(same ? { iguais: same } : {}) }); })().catch((e) => tell({ t: "imagens", passo: "falhou", erro: e instanceof Error ? e.message : String(e) }));
+    void (async () => { if (ui.phase === "empty") throw new Error("os modelos não têm elementos para mostrar"); const m = visit.framed(l), same = (tour.partes ?? 1) > 1 ? null : await sameViews(visit, m), { blob } = await packPhotos(await visit.photoParts(tour.legenda?.local !== false, l.some((x) => x.entorno !== false)), m, tour.title, await visit.captions(m, tour.legenda, tour.title), same?.sem, tour.partes); tell({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: tour.title, ...(same ? { iguais: same } : {}) }); })().catch((e) => tell({ t: "imagens", passo: "falhou", erro: e instanceof Error ? e.message : String(e) }));
   }, [tour, visit, ui?.phase, error]);
   // Sketches and measures: of the merger's project, or of these files when they were opened here.
   const files = !TOUR && items.length && items.every((x) => x.meta || x.bad) ? `arq:${items.map((x) => `${x.name}·${x.size}`).sort().join("|")}` : null;

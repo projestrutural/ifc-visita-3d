@@ -12,10 +12,10 @@ export interface PhotoParts extends SceneParts { kinds: Map<THREE.Material, stri
 /** Above this the pieces that matter least to these views (small, far away) stay out. */
 const PHONE = 110e6, MOST = 220e6;
 /** What the server takes (supabase: imagens_mb, 48). */
-const SENT = 46e6;
-export async function packPhotos(s: PhotoParts, list: Moment[], titulo: string, /** transparent pictures to lay over the finished ones (legenda.ts) */ over: (Blob | null)[] = [], /** views whose picture already exists: the model goes only for the others */ done: boolean[] = []): Promise<{ blob: Blob; left: number }> {
-  let most = matchMedia("(pointer: coarse)").matches ? PHONE : MOST;
-  for (;;) { const r = await pack(s, list, titulo, most, over, done); if (r.blob.size <= SENT) return r; if (most < 12e6) throw new Error("a cena é grande demais"); most = Math.min(most, r.raw) * Math.min(0.85, (SENT / r.blob.size) * 0.92); }
+const LIMIT = 46e6;
+export async function packPhotos(s: PhotoParts, list: Moment[], titulo: string, /** transparent pictures to lay over the finished ones (legenda.ts) */ over: (Blob | null)[] = [], /** views whose picture already exists: the model goes only for the others */ done: boolean[] = [], /** scenes that share one request */ parts = 1): Promise<{ blob: Blob; left: number }> {
+  const SENT = LIMIT / parts; let most = (matchMedia("(pointer: coarse)").matches ? PHONE : MOST) / parts;
+  for (;;) { const r = await pack(s, list, titulo, most, over, done); if (r.blob.size <= SENT) return r; if (most < 12e6 / parts) throw new Error("a cena é grande demais"); most = Math.min(most, r.raw) * Math.min(0.85, (SENT / r.blob.size) * 0.92); }
 }
 async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number, over: (Blob | null)[], done: boolean[]): Promise<{ blob: Blob; left: number; raw: number }> {
   const data: BlobPart[] = []; let at = 0;
