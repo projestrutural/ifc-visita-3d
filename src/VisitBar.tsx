@@ -94,9 +94,9 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
   }, [wide]);
   const bare = wide && !edge && !open && ready;
   // During the flight the controls leave the picture after a few seconds without a touch or a move of the mouse.
-  const flying = ui?.mode === "fly", [still, setStill] = useState(false), asleep = useRef(false), woke = useRef(-1e9); // the tap that brings the controls back does nothing else
+  const flying = ui?.mode === "fly", /** the panel of the flight was closed; the flight goes on */ [plain, setPlain] = useState(false), [still, setStill] = useState(false), asleep = useRef(false), woke = useRef(-1e9); // the tap that brings the controls back does nothing else
   useEffect(() => {
-    setStill(false); if (!flying) return; let h = 0; const wake = (e?: Event) => { if (asleep.current) { asleep.current = false; if (e?.type === "pointerdown") woke.current = performance.now(); } setStill(false); clearTimeout(h); h = window.setTimeout(() => { asleep.current = true; setStill(true); }, 4500); }; wake();
+    setStill(false); setPlain(false); if (!flying) return; let h = 0; const wake = (e?: Event) => { if (asleep.current) { asleep.current = false; if (e?.type === "pointerdown") woke.current = performance.now(); } setStill(false); clearTimeout(h); h = window.setTimeout(() => { asleep.current = true; setStill(true); }, 4500); }; wake();
     const on = ["pointermove", "pointerdown", "keydown", "wheel"] as const; for (const k of on) window.addEventListener(k, wake); return () => { asleep.current = false; clearTimeout(h); for (const k of on) window.removeEventListener(k, wake); };
   }, [flying]);
   // With a menu open, a click or tap on the model only closes it. Dragging still turns the view, to look at the choice made.
@@ -138,7 +138,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
       {ready && ui.mode === "walk" && ui.roam === null && hint && keys === "gone" && !touch && <div className="v-note">{ui.look === "off" ? "Clique na cena para olhar com o mouse · setas ou W A S D para andar · Shift corre · A e D, ou Z + ← →, andam de lado" : "W A S D ou setas para andar, também de lado · Shift corre · clique para ir até o ponto · Esc solta o mouse para usar o menu"}</div>}
       {ready && ui.mode === "walk" && ui.roam === null && ui.xray && (!hint || (!touch && keys !== "gone")) && !(touch && keys !== "gone") && <div className="v-note">Raio X: você atravessa as paredes</div>}
       {ready && ui.roam !== null && ui.mode !== "enter" && <div className="v-note">{ui.planning ? "Planejando o passeio…" : `Passeio${ui.roam ? ` · ${ui.roam}` : " guiado"} · clique para assumir o controle`}</div>}
-      {ready && flying && ui.orbit && !open && ui.roam === null && <FlyPanel visit={visit!} o={ui.orbit} touch={touch} />}
+      {ready && flying && ui.orbit && !open && !plain && ui.roam === null && <FlyPanel visit={visit!} o={ui.orbit} touch={touch} onClose={() => setPlain(true)} />}
       {ready && visit && ui.mode !== "enter" && !flying && <Minimap visit={visit} ui={ui} />}
       {ready && touch && !follow && (!open || (noting && !note) || open === "chat") && ui.mode !== "enter" && !flying && <><Stick label="Andar" icon="walk" onMove={(x, y) => visit?.stick(x, y)} /><Stick right label="Olhar" icon="eye" onMove={(x, y) => visit?.gaze(x, y)} /></>}
       {ready && ui.look === "lock" && <i className="v-dot" aria-hidden="true" />}
@@ -185,7 +185,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
       <div className="v-dock">
         {ready && !follow && <>
           <button className={ui.roam !== null ? "on" : ""} aria-pressed={ui.roam !== null} title="Passeia sozinho pelo prédio, sem parar, até você interromper" onClick={() => { setOpen(null); void visit?.guide(); }}><Ic n="guide" /><span>Passeio</span></button>
-          <button className={flying ? "on" : ""} aria-pressed={flying} onClick={() => { setOpen(null); void visit?.overfly(); }}><Ic n="drone" /><span>Voo aéreo</span></button>
+          <button className={flying ? "on" : ""} aria-pressed={flying} title={flying ? (plain ? "Mostrar os ajustes do voo" : "Terminar o voo") : undefined} onClick={() => { setOpen(null); if (flying && plain) setPlain(false); else void visit?.overfly(); }}><Ic n="drone" /><span>Voo aéreo</span></button>
           <button className={ui.third ? "on" : ""} aria-expanded={open === "who"} title="Tecla V liga e desliga" onClick={() => { if (!ui.third) { visit?.behind(true); setOpen("who"); } else tog("who"); }}><Ic n="person" /><span>3ª pessoa</span></button>
           <button className={ui.xray ? "on" : ""} aria-pressed={ui.xray} onClick={() => visit?.xray(!ui.xray)}><Ic n="xray" /><span>Raio X</span></button>
           <button className={ui.crowd !== "none" ? "on" : ""} aria-expanded={open === "crowd"} onClick={() => { setLost(false); tog("crowd"); }}><Ic n="crowd" /><span>Pessoas</span></button>
@@ -209,9 +209,10 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
 
 const PACE = [[140, "Lento"], [80, "Normal"], [45, "Rápido"]] as const;
 /** Controls of the aerial flight. */
-function FlyPanel({ visit, o, touch }: { visit: Visit; o: NonNullable<VisitUi["orbit"]>; touch: boolean }) {
+function FlyPanel({ visit, o, touch, onClose }: { visit: Visit; o: NonNullable<VisitUi["orbit"]>; touch: boolean; onClose: () => void }) {
   return (
     <div className="v-pop v-fly" role="group" aria-label="Voo aéreo">
+      <div className="v-nhead"><b>Voo aéreo</b><button className="v-x" aria-label="Fechar os ajustes" title="Fechar os ajustes (o voo continua)" onClick={onClose}>✕</button></div>
       <div className="v-fly-top"><button className="v-do" onClick={() => visit.setOrbit({ paused: !o.paused })}><Ic n={o.paused ? "play" : "pause"} />{o.paused ? "Continuar" : "Pausar"}</button>
         <div className="v-opts">{PACE.map(([t, l]) => <button key={t} className={o.turn === t ? "on" : ""} aria-pressed={o.turn === t} onClick={() => visit.setOrbit({ turn: t })}>{l}</button>)}</div></div>
       <label className="v-sun"><span>Altura</span><b>{Math.round(o.height)} m</b><input type="range" min={3} max={o.top} step={1} value={Math.round(o.height)} onChange={(e) => visit.setOrbit({ height: Number(e.target.value) })} /></label>
