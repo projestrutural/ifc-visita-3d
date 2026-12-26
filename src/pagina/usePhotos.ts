@@ -35,8 +35,8 @@ export function usePhotos(visit: Visit | null, title: () => string): PhotoApi | 
     enter: () => { first.current = true; setS({ state: "asking" }); tellKeeper({ t: "imagens", passo: "pedir" }); },
     left, wants: ask, heard: () => setAsk(null), list, ...s, back: () => setS({ state: "idle" }), ask: () => { setS({ state: "asking" }); tellKeeper({ t: "imagens", passo: "pedir" }); },
     send: () => {
-      const l = visit.moments.list.filter((m) => m.chosen); if (!l.length) return; until.current = Math.max(...visit.moments.list.map((m) => m.id)); going.current = l; setS((x) => ({ state: "packing", email: x.email }));
-      setTimeout(() => void sameViews(visit, l).then(async (same) => ({ same, ...(await packPhotos(await visit.photoParts(extras().local), l, t.current(), await visit.captions(l, extras(), t.current()), same?.sem)) })).then(({ blob, same }) => { setS((x) => ({ state: "sending", email: x.email, pct: 0 })); tellKeeper({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: t.current(), ...(same ? { iguais: same } : {}) }); })
+      const l = visit.moments.list.filter((m) => m.chosen); if (!l.length) return; until.current = Math.max(...visit.moments.list.map((m) => m.id)); going.current = l; setS((x) => ({ state: "packing", email: x.email, pct: 0 }));
+      setTimeout(() => void sameViews(visit, l).then(async (same) => ({ same, ...(await packPhotos(await visit.photoParts(extras().local), l, t.current(), await visit.captions(l, extras(), t.current()), same?.sem, 1, (pct) => setS((x) => (x.state === "packing" ? { ...x, pct: Math.max(x.pct ?? 0, pct) } : x)))) })).then(({ blob, same }) => { setS((x) => ({ state: "sending", email: x.email, pct: 0 })); tellKeeper({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: t.current(), ...(same ? { iguais: same } : {}) }); })
         .catch((e) => setS((x) => ({ state: "failed", email: x.email, error: e instanceof Error ? e.message : String(e) }))), 60);
     },
   };

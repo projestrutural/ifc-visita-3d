@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { About, Agree, AskExtras, AutoKey, Chooser, Count, Limits, Policy, SEND, spent, Watching, Where } from "./lib/visit/about-photos";
+import { About, Agree, AskExtras, AutoKey, Chooser, Count, Limits, Policy, Progress, SEND, spent, Watching, Where } from "./lib/visit/about-photos";
 import type { Quota } from "./lib/visit/tour-link";
 import type { Visit } from "./lib/visit/visit";
 import { EXTRA, type Moment } from "./lib/visit/moments";
@@ -36,7 +36,8 @@ export default function PhotoPanel({ api, visit, pick = 0 }: { api: PhotoApi; vi
         {every.length > 0 && state !== "confirm" && <div className="pic-list">{[false, true].map((mine) => <div key={String(mine)}><Count list={every} mine={mine} />{list.some((m) => m.mine === mine) && <ul>{list.filter((m) => m.mine === mine).map((m, i) => <li key={m.id}><img src={m.thumb} alt={`${m.mine ? "Foto" : "Momento"} ${i + 1}`} />{m.mine && <i title="Foto tirada por você"><Retro /></i>}<button disabled={busy} aria-label={`Não enviar a imagem ${i + 1}`} title="Não enviar" onClick={() => visit.moments.choose(m.id, false)}>✕</button></li>)}</ul>}</div>)}</div>}
         {every.length > 0 && !busy && <button className="v-more" onClick={() => setPicking(true)}>Ver em tela grande e escolher</button>}
         {picking && <Chooser list={every.map((m) => ({ ...m, big: m.shot }))} choose={(id, on) => visit.moments.choose(id, on)} drop={(id) => visit.moments.drop(id)} close={() => setPicking(false)} />}
-        {state !== "idle" && state !== "sent" && <span className="v-cap" role="status">{state === "asking" ? "Conferindo a sua conta…" : state === "packing" ? "Preparando a cena…" : state === "sending" ? `Enviando… ${api.pct ?? 0}%`
+        {(state === "packing" || state === "sending") && <Progress step={state === "packing" ? "scene" : "sending"} pct={api.pct} />}
+        {state !== "idle" && state !== "sent" && state !== "packing" && state !== "sending" && <span className="v-cap" role="status">{state === "asking" ? "Conferindo a sua conta…"
           : state === "denied" ? "Sua conta ainda não tem este recurso." : state === "failed" ? `Não foi possível enviar: ${api.error}`
           : <Where n={list.length} to={api.service} email={api.email} width={api.width} others={api.others} />}</span>}
         {state === "confirm" && <AskExtras map />}
@@ -57,6 +58,7 @@ export function LeaveAsk({ api, choose, leave, stay }: { api: PhotoApi; choose: 
     <dialog ref={box} className="v-ask" aria-labelledby="v-ask-t" onCancel={(e) => { e.preventDefault(); stay(); }} onKeyDown={(e) => e.stopPropagation()}>
       <b id="v-ask-t">{busy ? "As imagens ainda estão sendo enviadas" : n === 1 ? "Você tem 1 imagem não enviada" : `Você tem ${n} imagens não enviadas`}</b>
       <p>{busy ? "Se você sair agora, o envio pode ser interrompido." : <>{n === 1 ? (mine ? "É uma foto tirada por você." : "É uma vista guardada pelo tour.") : mine === n ? "São fotos tiradas por você." : mine ? "São vistas guardadas pelo tour e fotos tiradas por você." : "São vistas guardadas pelo tour durante a visita."} {n === 1 ? "Ela será descartada" : "Elas serão descartadas"} ao sair. Quer escolher e enviar agora, para receber as imagens fotorrealistas por e-mail?</>}</p>
+      {busy && <Progress step={api.state === "packing" ? "scene" : "sending"} pct={api.pct} />}
       <div>{busy ? <button className="on" autoFocus onClick={stay}>Esperar o envio</button> : <button className="on" autoFocus onClick={choose}>Escolher e enviar</button>}<button onClick={leave}>{busy ? "Sair assim mesmo" : "Sair sem enviar"}</button>{!busy && <button className="v-link" onClick={stay}>Continuar no tour</button>}</div>
     </dialog>
   );

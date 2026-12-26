@@ -166,13 +166,15 @@ function App() {
       setWait(""); setTimeout(() => { if (all.current.some((x) => x.meta && !x.empty && !x.far)) viewer.current!.fit(); /* the visitor chooses the models and starts */ else setError("Os modelos recebidos não têm elementos 3D para visitar."); }, 60);
     })().catch((e) => { setWait(""); setError(e instanceof Error ? e.message : String(e)); });
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = tour?.photos && ui?.phase === "loading" ? Math.round((ui.pct ?? 0) / 2) : null;
+  useEffect(() => { if (built !== null) tell({ t: "imagens", passo: "preparo", pct: built }); }, [built]);
   // Pictures of views chosen in the merger: this page only builds the scene, out of sight, and hands it over.
   const shot = useRef(false);
   useEffect(() => {
     const l = tour?.photos; if (!l || shot.current) return;
     if (error) { shot.current = true; tell({ t: "imagens", passo: "falhou", erro: error }); return; }
     if (!visit || (ui?.phase !== "ready" && ui?.phase !== "empty")) return; shot.current = true;
-    void (async () => { if (ui.phase === "empty") throw new Error("os modelos não têm elementos para mostrar"); const m = visit.framed(l), same = (tour.partes ?? 1) > 1 ? null : await sameViews(visit, m), { blob } = await packPhotos(await visit.photoParts(tour.legenda?.local !== false, l.some((x) => x.entorno !== false)), m, tour.title, await visit.captions(m, tour.legenda, tour.title), same?.sem, tour.partes); tell({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: tour.title, ...(same ? { iguais: same } : {}) }); })().catch((e) => tell({ t: "imagens", passo: "falhou", erro: e instanceof Error ? e.message : String(e) }));
+    void (async () => { if (ui.phase === "empty") throw new Error("os modelos não têm elementos para mostrar"); const m = visit.framed(l), same = (tour.partes ?? 1) > 1 ? null : await sameViews(visit, m), { blob } = await packPhotos(await visit.photoParts(tour.legenda?.local !== false, l.some((x) => x.entorno !== false)), m, tour.title, await visit.captions(m, tour.legenda, tour.title), same?.sem, tour.partes, (pct) => tell({ t: "imagens", passo: "preparo", pct: 50 + pct / 2 })); tell({ t: "imagens", passo: "enviar", cena: blob, vistas: l.length, titulo: tour.title, ...(same ? { iguais: same } : {}) }); })().catch((e) => tell({ t: "imagens", passo: "falhou", erro: e instanceof Error ? e.message : String(e) }));
   }, [tour, visit, ui?.phase, error]);
   // Sketches and measures: of the merger's project, or of these files when they were opened here.
   const files = !TOUR && items.length && items.every((x) => x.meta || x.bad) ? `arq:${items.map((x) => `${x.name}·${x.size}`).sort().join("|")}` : null;

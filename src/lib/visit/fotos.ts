@@ -13,11 +13,11 @@ export interface PhotoParts extends SceneParts { kinds: Map<THREE.Material, stri
 const PHONE = 110e6, MOST = 220e6;
 /** What the server takes (supabase: imagens_mb, 48). */
 const LIMIT = 46e6;
-export async function packPhotos(s: PhotoParts, list: Moment[], titulo: string, /** transparent pictures to lay over the finished ones (legenda.ts) */ over: (Blob | null)[] = [], /** views whose picture already exists: the model goes only for the others */ done: boolean[] = [], /** scenes that share one request */ parts = 1): Promise<{ blob: Blob; left: number }> {
+export async function packPhotos(s: PhotoParts, list: Moment[], titulo: string, /** transparent pictures to lay over the finished ones (legenda.ts) */ over: (Blob | null)[] = [], /** views whose picture already exists: the model goes only for the others */ done: boolean[] = [], /** scenes that share one request */ parts = 1, /** 0 to 100 */ onPct: (pct: number) => void = () => undefined): Promise<{ blob: Blob; left: number }> {
   const SENT = LIMIT / parts; let most = (matchMedia("(pointer: coarse)").matches ? PHONE : MOST) / parts;
-  for (;;) { const r = await pack(s, list, titulo, most, over, done); if (r.blob.size <= SENT) return r; if (most < 12e6 / parts) throw new Error("a cena é grande demais"); most = Math.min(most, r.raw) * Math.min(0.85, (SENT / r.blob.size) * 0.92); }
+  for (;;) { const r = await pack(s, list, titulo, most, over, done, onPct); if (r.blob.size <= SENT) return r; if (most < 12e6 / parts) throw new Error("a cena é grande demais"); most = Math.min(most, r.raw) * Math.min(0.85, (SENT / r.blob.size) * 0.92); }
 }
-async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number, over: (Blob | null)[], done: boolean[]): Promise<{ blob: Blob; left: number; raw: number }> {
+async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number, over: (Blob | null)[], done: boolean[], onPct: (pct: number) => void): Promise<{ blob: Blob; left: number; raw: number }> {
   const data: BlobPart[] = []; let at = 0;
   const put = (a: Uint8Array | Float32Array | Uint16Array | Int32Array) => { const from = at, pad = (4 - (a.byteLength % 4)) % 4; data.push(a as BlobPart); if (pad) data.push(new Uint8Array(pad)); at += a.byteLength + pad; return from; };
   // First of all the arrays, so that who only wants to look at the request does not have to open it whole.
@@ -47,7 +47,7 @@ async function pack(s: PhotoParts, list: Moment[], titulo: string, MOST: number,
     const m = await matOf((Array.isArray(o.material) ? o.material[0] : o.material) as THREE.MeshStandardMaterial), C = (o.material as THREE.MeshStandardMaterial).vertexColors ? g.getAttribute("color") : undefined;
     const leaf = leafOf.get(o); let c = -1; if (C) c = put(tint(C, n)); const { lo, hi, p } = shape(P, o.matrixWorld);
     const x = new Int32Array(ni), I = g.index?.array; let was = 0; for (let i = 0; i < ni; i++) { const y = I ? I[i]! : i; x[i] = y - was; was = y; }
-    packed.set(o, malhas.length); malhas.push({ m, v: n, i: ni, de: lo, ate: hi, p, x: put(x), c, ...(leaf ? { folha: 1 } : {}) }); if (k % 60 === 59) await new Promise((ok) => setTimeout(ok, 0));
+    packed.set(o, malhas.length); malhas.push({ m, v: n, i: ni, de: lo, ate: hi, p, x: put(x), c, ...(leaf ? { folha: 1 } : {}) }); if (k % 60 === 59) { onPct(Math.round((k / meshes.length) * 90)); await new Promise((ok) => setTimeout(ok, 0)); }
   }
   // Each view with its doors and finishes: only what differs from the building as it stands now goes along.
   const moves: [number, number[] | null, { de: number[]; ate: number[]; p: number }?][][] = list.map((m, i) => {
