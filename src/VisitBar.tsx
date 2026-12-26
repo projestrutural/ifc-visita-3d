@@ -82,6 +82,17 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
     return () => window.removeEventListener("keydown", k, { capture: true });
   }, [open, note, leave, visit, ui, meet]);
   const full = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.().catch(() => {}); };
+  // Full screen: the bar goes away. It comes back with the mouse at the lower edge, with the keyboard, with the small button on touch screens, or on leaving.
+  const [wide, setWide] = useState(false), [edge, setEdge] = useState(false), [told, setTold] = useState(false);
+  useEffect(() => { const h = () => { const on = !!document.fullscreenElement; setWide(on); setEdge(false); setTold(on); }; document.addEventListener("fullscreenchange", h); return () => document.removeEventListener("fullscreenchange", h); }, []);
+  useEffect(() => { if (!told) return; const h = setTimeout(() => setTold(false), 6000); return () => clearTimeout(h); }, [told]);
+  useEffect(() => {
+    if (!wide) return; let h = 0;
+    const move = (e: PointerEvent) => { if (e.pointerType !== "mouse" || document.pointerLockElement) return; const y = window.innerHeight - e.clientY; if (y < 60) setEdge(true); else if (y > 130) setEdge(false); };
+    const down = (e: PointerEvent) => { if (e.pointerType === "mouse") return; clearTimeout(h); if (!(e.target as HTMLElement).closest(".v-dock, .v-show, .v-pop")) setEdge(false); else h = window.setTimeout(() => setEdge(false), 8000); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerdown", down); return () => { clearTimeout(h); window.removeEventListener("pointermove", move); window.removeEventListener("pointerdown", down); };
+  }, [wide]);
+  const bare = wide && !edge && !open && ready;
   // During the flight the controls leave the picture after a few seconds without a touch or a move of the mouse.
   const flying = ui?.mode === "fly", [still, setStill] = useState(false), asleep = useRef(false), woke = useRef(-1e9); // the tap that brings the controls back does nothing else
   useEffect(() => {
@@ -94,7 +105,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
 
   return (
     // After a click or tap on the menus the keyboard goes back to the walk; with Tab and Enter the focus stays where it is.
-    <div className={`visit-ui ${flying && still && !open ? "v-still" : ""}`} onClick={(e) => { if (e.detail > 0 && (e.target as HTMLElement).closest("button")) (document.activeElement as HTMLElement | null)?.blur(); }} onPointerUp={(e) => { const t = e.target as HTMLInputElement; if (t.type === "range") t.blur(); }}>
+    <div className={`visit-ui ${flying && still && !open ? "v-still" : ""} ${bare ? "v-bare" : ""}`} onClick={(e) => { if (e.detail > 0 && (e.target as HTMLElement).closest("button")) (document.activeElement as HTMLElement | null)?.blur(); }} onPointerUp={(e) => { const t = e.target as HTMLInputElement; if (t.type === "range") t.blur(); }}>
       <div className={`v-veil ${ui?.veil !== false ? "on" : ""}`} />
       {!ready && (
         <div className="v-load" role="status">
@@ -169,6 +180,8 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
         <div className="v-pop v-models" role="group" aria-label="Modelos"><ul>{adding.models.map((m) => <li key={m.id}><div><b>{m.name}</b><span>{m.info}</span></div><button disabled={m.fixed} aria-label={`Excluir ${m.name}`} title={m.fixed ? "A visita precisa de pelo menos um modelo" : "Excluir este modelo"} onClick={() => adding.remove(m.id)}><Ic n="bin" /></button></li>)}</ul>
           <label className="v-file v-more"><Ic n="add" /><span>Adicionar IFC</span><input type="file" accept=".ifc,.IFC" multiple onChange={(e) => { if (e.target.files?.length) { adding.pick(e.target.files); setOpen(null); } e.target.value = ""; e.target.blur(); }} /></label></div>)}
       {ready && adding && (adding.ask || adding.status) && <div className="v-add" role="status">{adding.ask ? <><span>{adding.ask.text}</span><div className="v-opts"><button className="on" onClick={adding.ask.onYes}>{adding.ask.yes}</button><button onClick={adding.ask.onNo}>{adding.ask.no}</button></div></> : <span>{adding.status}</span>}</div>}
+      {bare && touch && <button className="v-show" onClick={() => setEdge(true)}>Mostrar a barra</button>}
+      {bare && told && !touch && <div className="v-note" role="status">Barra oculta. Leve o mouse até a borda de baixo para mostrá-la. Esc sai da tela cheia.</div>}
       <div className="v-dock">
         {ready && !follow && <>
           <button className={ui.roam !== null ? "on" : ""} aria-pressed={ui.roam !== null} title="Passeia sozinho pelo prédio, sem parar, até você interromper" onClick={() => { setOpen(null); void visit?.guide(); }}><Ic n="guide" /><span>Passeio</span></button>
@@ -187,7 +200,7 @@ export default function VisitBar({ visit, ui, title, onExit, direct, adding, not
         {ready && !follow && adding && <button aria-expanded={open === "models"} title="Adicionar ou excluir modelos IFC" onClick={() => tog("models")}><Ic n="models" /><span>Modelos</span></button>}
         {ready && photos && <button ref={pics} aria-expanded={open === "photos"} className="v-pics" title="Capturas: receba imagens fotorrealistas por e-mail" onClick={() => { setEnded(false); if (!photos.user && open !== "photos") pics2(); else tog("photos"); }}><Ic n="photos" /><span>Capturas</span>{photos.list.length > 0 && <em className="here">{photos.list.length}</em>}</button>}
         {ready && meet && <button className={`v-meet ${open === "chat" ? "on" : ""}`} aria-expanded={open === "chat"} aria-label={`Bate-papo${unread ? `, ${unread} não lidas` : ""}`} title={touch ? undefined : "Tecla T abre o bate-papo"} onClick={() => tog("chat")}><Ic n="chat" /><span>Bate-papo</span>{unread > 0 ? <em>{unread}</em> : meet.people.length > 0 && <em className="here">{meet.people.length + 1}</em>}</button>}
-        {ready && !!document.documentElement.requestFullscreen && <button className="v-full" onClick={full}><Ic n="full" /><span>Tela cheia</span></button>}
+        {ready && !!document.documentElement.requestFullscreen && <button className="v-full" onClick={full}><Ic n="full" /><span>{wide ? "Sair da tela cheia" : "Tela cheia"}</span></button>}
         <button className="v-exit" title={direct ? "Abrir no IFC Merger" : undefined} aria-label={direct ? "Abrir no IFC Merger" : undefined} onClick={leave}><Ic n={direct ? "merger" : "exit"} /><span>{direct ? "IFC Merger" : follow ? "Sair do tour" : "Sair"}</span></button>
       </div>
     </div>
