@@ -39,16 +39,29 @@ export class Mirror {
     e.projectionMatrix.copy(camera.projectionMatrix); e.projectionMatrix.elements[8]! *= -1; e.projectionMatrixInverse.copy(e.projectionMatrix).invert(); const w = this.wide; w.position.copy(e.position); w.quaternion.copy(e.quaternion); w.fov = camera.fov; w.aspect = camera.aspect; w.near = camera.near; w.far = camera.far; w.updateProjectionMatrix(); w.updateMatrixWorld();
     this.view.setFromProjectionMatrix(M.multiplyMatrices(e.projectionMatrix, e.matrixWorldInverse)); return true;
   }
-  /** Takes the picture. `level`: 2 = best. `add`: only seen in the mirror (the visitor). */
+  /** The eye of the last picture. */
+  private readonly was = { p: null as Pane | null, at: new THREE.Vector3(), q: new THREE.Quaternion() };
+  /** Part of the screen that the glass takes, −1 to 1: only that is drawn. */
+  private patch(p: Pane): [number, number, number, number] {
+    const e = this.eye, b = p.box, v = new THREE.Vector4(); let x0 = 1, x1 = -1, y0 = 1, y1 = -1;
+    for (let i = 0; i < 8; i++) { v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z, 1).applyMatrix4(e.matrixWorldInverse).applyMatrix4(e.projectionMatrix); if (v.w < 0.05) return [-1, 1, -1, 1]; const x = v.x / v.w, y = v.y / v.w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const side = (a: number, b: number): [number, number] => { a = Math.max(-1, a - 0.03); b = Math.min(1, b + 0.03); return b - a < 0.04 ? [-1, 1] : [a, b]; }; return [...side(x0, x1), ...side(y0, y1)];
+  }
+  /** Takes the picture. `level`: 2 = best. `add`: only seen in the mirror (the visitor). While the visitor moves it is taken in every frame, or the reflection would trail behind the glass;
+   *  slower computers draw it smaller meanwhile, and sharp again when he stops. */
   take(level: number, add: THREE.Object3D | null) {
-    const p = this.pane; if (!p) return; if (level < 2 && this.turn++ % 2 && looking.mOn.value) return; // on slow computers every other picture
-    const r = this.renderer, e = this.eye, size = r.getDrawingBufferSize(new THREE.Vector2()), k = level === 2 ? 0.85 : level === 1 ? 0.7 : 0.55, W = Math.max(4, Math.round(size.x * k)), H = Math.max(4, Math.round(size.y * k)); if (this.shot.width !== W || this.shot.height !== H) this.shot.setSize(W, H);
-    looking.mAt.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(e.projectionMatrix).multiply(e.matrixWorldInverse); looking.mPlane.value.set(p.n.x, p.n.y, p.n.z, -p.d); looking.mMap.value = this.shot.texture;
+    const p = this.pane; if (!p) return; const r = this.renderer, e = this.eye, w = this.was, still = !!looking.mOn.value && w.p === p && w.at.distanceToSquared(e.position) < 1e-8 && Math.abs(w.q.dot(e.quaternion)) > 1 - 1e-9;
+    if (level < 2 && still && this.turn++ % 2) return; // only people move: every other picture
+    w.p = p; w.at.copy(e.position); w.q.copy(e.quaternion); const [x0, x1, y0, y1] = this.patch(p), part = level === 2 || still ? 1 : level === 1 ? 0.75 : 0.6;
+    const size = r.getDrawingBufferSize(new THREE.Vector2()), k = level === 2 ? 0.85 : 0.75, W = Math.max(4, Math.round(size.x * k)), H = Math.max(4, Math.round(size.y * k)); if (this.shot.width !== W || this.shot.height !== H) this.shot.setSize(W, H);
+    const vw = Math.max(4, Math.min(W, Math.ceil((W * part * (x1 - x0)) / 2))), vh = Math.max(4, Math.min(H, Math.ceil((H * part * (y1 - y0)) / 2))), sx = vw / W / 2, sy = vh / H / 2; this.shot.viewport.set(0, 0, vw, vh); this.shot.scissor.set(0, 0, vw, vh); this.shot.scissorTest = true;
+    const cx = 2 / (x1 - x0), cy = 2 / (y1 - y0); e.projectionMatrix.premultiply(M.set(cx, 0, 0, (-cx * (x0 + x1)) / 2, 0, cy, 0, (-cy * (y0 + y1)) / 2, 0, 0, 1, 0, 0, 0, 0, 1));
+    looking.mAt.value.set(sx, 0, 0, sx, 0, sy, 0, sy, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(e.projectionMatrix).multiply(e.matrixWorldInverse); looking.mPlane.value.set(p.n.x, p.n.y, p.n.z, -p.d); looking.mMap.value = this.shot.texture;
     // Nothing between that eye and the glass is drawn (Lengyel's oblique near plane).
     const plane = new THREE.Plane(p.n.clone(), -p.d - 0.03).applyMatrix4(e.matrixWorldInverse), c = new THREE.Vector4(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant), m = e.projectionMatrix.elements, q = new THREE.Vector4((Math.sign(c.x) + m[8]!) / m[0]!, (Math.sign(c.y) + m[9]!) / m[5]!, -1, (1 + m[10]!) / m[14]!);
     c.multiplyScalar(2 / c.dot(q)); m[2] = c.x; m[6] = c.y; m[10] = c.z + 1; m[14] = c.w; e.projectionMatrixInverse.copy(e.projectionMatrix).invert();
     const back: [THREE.Object3D, boolean][] = [], put = (o: THREE.Object3D, on: boolean) => { if (o.visible !== on) { back.push([o, o.visible]); o.visible = on; } };
-    for (const b of this.world.blocks) { if (b.kind === "mirror") put(b.mesh, false); else if (!b.barrier && !b.tiny && (b.kind === "frame" || b.kind === "glass" || b.kind === "rail") && front(b.box, p) > 0.1) put(b.mesh, true); } // hidden because walls cover them from the visitor, not from the mirror
+    for (const b of this.world.blocks) { if (b.kind === "mirror") put(b.mesh, false); else if (!b.barrier && !b.tiny && (b.kind === "frame" || b.kind === "glass" || b.kind === "rail") && front(b.box, p) > 0.1) put(b.mesh, true); if (part < 1 && !r.shadowMap.needsUpdate && b.mesh.visible && b.box.getSize(A).length() < 0.02 * b.box.distanceToPoint(e.position)) put(b.mesh, false); } // hidden because walls cover them from the visitor, not from the mirror
     if (add) put(add, true); const was = r.getRenderTarget(), clear = r.autoClear; r.autoClear = true; r.setRenderTarget(this.shot); r.render(this.scene, e); r.setRenderTarget(was); r.autoClear = clear; for (const [o, on] of back) o.visible = on; looking.mOn.value = 1;
   }
   /** The patch of sun thrown on the ground and on what stands in front. Worked out once for each position of the sun. */
